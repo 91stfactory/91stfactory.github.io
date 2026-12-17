@@ -297,6 +297,13 @@ function showCosts(index){
 }
 
 function canDispatch(){return key||account?.role==='operator'}
+function isTrial(){return ['new','pending','expired'].includes(account?.status)}
+function trialBanner(){
+ const pending=account.status==='pending'
+ return `<div class="guestNotice"><strong>${state.trialUsed?'Пробный заказ использован':'Доступен один заказ без проверки'}</strong>
+ <span>${pending?'Заявка на проверке':'Для следующих заказов потребуется одобрение.'}</span>
+ <button onclick="gate()">${pending?'Статус заявки':'Подтвердить аккаунт'}</button></div>`
+}
 function isGuest(){return account?.status==='guest'}
 async function previewCatalog(){
  page=0;key=false;players=[];account={status:'guest'}
@@ -320,7 +327,7 @@ function render(){
  localStorage.cart=JSON.stringify(cart)
  $('nav').innerHTML=pages.slice(0,isGuest()?1:key?3:2).map((n,i)=>`<button class="${i===page?'on':''}" onclick="go(${i})">${n}</button>`).join('')+exitButton()
  const title=['Каталог снабжения','Очередь заказов','Управление заводами'][page]
- const notice=isGuest()?'<div class="guestNotice"><strong>Авторизуйтесь, чтобы делать заказы</strong><span>Цены и доступность уточняются после входа.</span><button onclick="gate()">Войти</button></div>':''
+ const notice=isTrial()?trialBanner():isGuest()?'<div class="guestNotice"><strong>Авторизуйтесь, чтобы делать заказы</strong><span>После регистрации доступен один заказ без проверки.</span><button onclick="gate()">Войти</button></div>':''
  main.innerHTML=`${notice}${page?'<h1>'+title+'</h1>':''}<div id="body"></div>`
  if(page===1)return orders()
  if(page===2)return manage()
@@ -436,7 +443,7 @@ function change(i,d,v){
 function basket(){
  const ids=Object.keys(cart)
  $('aside').innerHTML=`${ids.length?'<button class="jump" onclick="document.querySelector(\'aside\').scrollIntoView()">К заказу ↓</button>':''}<h2>Ваш заказ <em>${ids.length}</em></h2>${ids.length?ids.map(i=>`<div class="line">${picture(i)}<div>${esc(state.items[i].name)}${packLabel(chosenRecipe(i),cart[i])}${step(i)}</div><button aria-label="Удалить" onclick="change(${i},0,0)">×</button></div>`).join(''):`<center>${picture(-1)}<p>Добавьте предметы из каталога</p></center>`}
- <p>${ids.length?'Всего единиц · '+Object.values(cart).reduce((a,b)=>a+b):''}</p>${ids.length?bill(quote(state,book,cart,orderMethods(cart))):''}${ids.length?'<button class="estimate" onclick="showCosts()">Ресурсы на заказ</button>':''}<button class="primary" ${ids.length?'':'disabled'} onclick="checkout()">Оформить заказ</button>
+ <p>${ids.length?'Всего единиц · '+Object.values(cart).reduce((a,b)=>a+b):''}</p>${ids.length?bill(quote(state,book,cart,orderMethods(cart))):''}${ids.length?'<button class="estimate" onclick="showCosts()">Ресурсы на заказ</button>':''}<button class="primary" ${ids.length?'':'disabled'} onclick="checkout()">${isTrial()&&state.trialUsed?(account.status==='pending'?'Заявка на проверке':'Подтвердить аккаунт'):'Оформить заказ'}</button>
  <footer>Серые предметы тоже можно заказать.</footer>`
 }
 function popup(title,html,action,submit){
@@ -664,13 +671,14 @@ function editContents(form,order,items,methods){
  draw()
 }
 function checkout(order){
- if(isGuest())return gate()
+ if(isGuest()||(!order&&isTrial()&&state.trialUsed))return gate()
  let pin=null,first,processing=false
  const items=order?{...order.cart}:cart
  const shots=[],methods=order?{...order.methods}:orderMethods(cart)
  const action=order?'Сохранить':'Заказать'
  popup(order?'Заказ №'+order.id:'Доставка на фронт',`${order?'<div class="editList"></div><select class="addItem" aria-label="Добавить"></select><div class="editPrice"></div>':'<div class="summary">'+lines(items)+'</div>'+bill(quote(state,book,items,methods))}
  ${Object.keys(items).some(i=>!available(i))?'<p>Для части заказа нет завода или технологии. Возможна задержка.</p>':''}
+ ${isTrial()&&!order?'<p class="trialTag">Пробный заказ · отмена не возвращает попытку.</p>':''}
  <label>Игровой ник<input required name="nick" maxlength="40" value="${esc(key?localStorage.nick||'':account.nick)}" ${key?'':'readonly'}></label>
  <label>Куда доставить<input required name="to" maxlength="100" value="${esc(order?.to||'')}" placeholder="Регион, база, квадрат"></label>
  <label>Комментарий к заказу<textarea name="note" maxlength="300">${esc(order?.note||'')}</textarea></label>
@@ -739,7 +747,7 @@ function queueRow(o,i){
   <details ${openOrders.has(o.id)?'open':''} ontoggle="if(this.isConnected)openOrders[this.open?'add':'delete'](${o.id})">
    <summary class="queueGrid">
     <span class="ticket">№ ${o.id}<time title="${date.toLocaleString(locale)}">${date.toLocaleDateString(locale,{day:'2-digit',month:'2-digit'})} · ${date.toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit',hour12:false})}</time></span>
-    <span class="route"><b translate="no">${esc(o.nick)}</b><span translate="no">→ ${esc(o.to)}</span></span>
+    <span class="route"><b translate="no">${esc(o.nick)}</b>${o.trial?'<small class="trialTag" title="Заказ оформлен до проверки аккаунта">Пробный заказ</small>':''}<span translate="no">→ ${esc(o.to)}</span></span>
     <span class="cargoList">${preview}${items.length>2?'<b>+'+(items.length-2)+'</b>':''}</span>
     <span class="badge phase${o.status}">${statuses[o.status]}</span>
     <span class="assignee">${o.owner?`<span translate="no">${esc(o.owner)}</span>`:'Не назначен'}</span>
@@ -971,13 +979,13 @@ function gate(){
  players=[]
  if(modal.open)modal.close()
  const guest=account.status==='guest'
- $('nav').innerHTML=guest?'<button onclick="previewCatalog()">Каталог</button>':exitButton()
+ $('nav').innerHTML=guest?'<button onclick="previewCatalog()">Каталог</button>':(isTrial()?'<button onclick="location.reload()">Каталог</button>':'')+exitButton()
  main.innerHTML='<div class="gate panel"></div>'
  const box=$('.gate')
  if(guest){
   const manager=authMode==='manager',signup=authMode==='register'
   box.innerHTML=`<small>91st Bohemian Infantry Regiment · Foxhole</small><h1>${manager?'Вход управляющего':signup?'Заявка на доступ':'Вход на сайт клана'}</h1>
-  <p>${manager?'Используйте ключ управляющего.':signup?'Создайте аккаунт, затем приложите скриншоты F1 и защищённой карты (N).':'Войдите с игровым ником или подайте заявку на доступ.'}</p>
+  <p>${manager?'Используйте ключ управляющего.':signup?'После регистрации доступен один заказ без проверки.':'Войдите с игровым ником или подайте заявку на доступ.'}</p>
   <form>${manager?'<label>Ключ управляющего<input type="password" name="key" autocomplete="current-password" required></label>':`<label>Игровой ник<input name="nick" autocomplete="username" maxlength="40" required></label>
   <label>Пароль<input type="password" name="password" required minlength="8" maxlength="128" placeholder="Минимум 8 символов" autocomplete="${signup?'new-password':'current-password'}"></label>`}
   <button class="primary">${signup?'Продолжить':'Войти'}</button></form>
@@ -1124,7 +1132,11 @@ async function refresh(bootstrap){
   if(account?.role!==actor.role&&prev){location.reload();return}
   const changed=account?.status!==actor.status
   account=actor
-  if(actor.status!=='approved'){
+  if(isTrial()&&!bootstrap&&$('.gate')?.isConnected){
+   if(changed)gate()
+   return
+  }
+  if(actor.status!=='approved'&&!isTrial()){
    if(actor.status==='guest'){delete sessionStorage.factorySession;if(changed)await previewCatalog();return}
    if(changed)gate()
    return
@@ -1135,6 +1147,7 @@ async function refresh(bootstrap){
   const updated=JSON.stringify(list)!==JSON.stringify(players)
   players=list
   if(s){state=s;render()}
+  else if(changed&&state)render()
   else if(updated&&page===2)manage()
  }catch(e){
   toast('Нет связи с сервером')

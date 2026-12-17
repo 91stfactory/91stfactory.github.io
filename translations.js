@@ -1,4 +1,15 @@
 const translations={
+"Пробный заказ":["Trial order","试用订单","Pedido de prueba","Commande d’essai","Probeauftrag","Encomenda de teste"],
+"Пробный заказ использован":["Trial order used","试用订单已使用","Pedido de prueba utilizado","Commande d’essai utilisée","Probeauftrag genutzt","Encomenda de teste utilizada"],
+"Подтвердить аккаунт":["Verify account","验证账户","Verificar cuenta","Vérifier le compte","Konto bestätigen","Verificar conta"],
+"Статус заявки":["Application status","申请状态","Estado de solicitud","État de la demande","Antragsstatus","Estado do pedido"],
+"Доступен один заказ без проверки":["One order available before verification","验证前可下单一次","Un pedido disponible sin verificación","Une commande possible avant vérification","Ein Auftrag vor der Prüfung möglich","Uma encomenda disponível sem verificação"],
+"После регистрации доступен один заказ без проверки.":["Register to place one order before verification.","注册后可在验证前下单一次。","Regístrate para hacer un pedido sin verificación.","Inscrivez-vous pour passer une commande avant vérification.","Nach der Registrierung ist ein Auftrag ohne Prüfung möglich.","Registe-se para fazer uma encomenda antes da verificação."],
+"Для следующих заказов потребуется одобрение.":["Further orders require approval.","再次下单需通过审核。","Los próximos pedidos requieren aprobación.","Les commandes suivantes nécessitent une approbation.","Weitere Aufträge erfordern eine Freigabe.","As encomendas seguintes requerem aprovação."],
+"Для следующего заказа подтвердите аккаунт.":["Verify your account to order again.","请验证账户后再次下单。","Verifica tu cuenta para volver a pedir.","Vérifiez votre compte pour commander à nouveau.","Konto für weitere Aufträge bestätigen.","Verifique a conta para voltar a encomendar."],
+"Пробный заказ · отмена не возвращает попытку.":["Trial order · cancellation does not restore your trial.","试用订单 · 取消后不退还次数。","Pedido de prueba · cancelarlo no devuelve el intento.","Commande d’essai · une annulation ne rétablit pas l’essai.","Probeauftrag · bei Stornierung verfällt der Versuch.","Encomenda de teste · o cancelamento não repõe a tentativa."],
+"Заказ оформлен до проверки аккаунта":["Placed before account verification","下单时账户尚未验证","Pedido anterior a la verificación","Commande passée avant vérification","Vor Kontoprüfung aufgegeben","Encomenda anterior à verificação"],
+
 "Игрок · F1":["Player · F1","玩家 · F1","Jugador · F1","Joueur · F1","Spieler · F1","Jogador · F1"],
 "Заменить выбранный скриншот?":["Replace the selected screenshot?","替换所选截图？","¿Reemplazar la captura seleccionada?","Remplacer la capture sélectionnée ?","Ausgewählten Screenshot ersetzen?","Substituir a captura selecionada?"],
 "Заменить карту и поставить флажок заново?":["Replace the map and place the flag again?","替换地图并重新放置红旗？","¿Cambiar el mapa y volver a colocar la bandera?","Remplacer la carte et replacer le drapeau ?","Karte ersetzen und Flagge neu setzen?","Substituir o mapa e voltar a colocar a bandeira?"],
