@@ -441,3 +441,10 @@ dialog:has(.handover:not([hidden])){width:min(760px,95vw);max-height:92vh;overfl
 .receipt .shots a:only-child{width:100%}
 .receipt .shots a:only-child img{aspect-ratio:auto}
 @media(max-width:760px){.receipt{grid-template-columns:1fr}}
+
+.removeRow{grid-column:1/-1;text-align:right;border-top:var(--border);padding-top:12px}
+.removeOrder,dialog:has(input[name=confirmation]) .primary{color:#ffb6ad;background:#412623;border:1px solid #935347}
+.removeOrder:hover,dialog:has(input[name=confirmation]) .primary:hover{color:white;background:#923b34}
+.handover .mapRequired{color:var(--gold);margin:5px 0}
+.destination .shots>div:nth-child(2){outline:2px solid #9bb9a5;outline-offset:1px}
+.destination .shots>div:nth-child(2):after{content:'2';position:absolute;bottom:2px;left:2px;padding:1px 6px;background:#9bb9a5;color:#16191a;pointer-events:none}

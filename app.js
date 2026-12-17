@@ -455,7 +455,7 @@ function bind(form,submit){
  finally{busy=false}
  }
 }
-async function prepareShot(file,pin){
+async function prepareShot(file,pin,maxBytes=8*1024*1024){
  if(!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('Выберите PNG, JPEG или WebP.')
  if(file.size>15*1024*1024)throw Error('Размер файла превышает 15 МБ.')
  const image=await createImageBitmap(file).catch(()=>{throw Error('Не удалось открыть скриншот.')})
@@ -470,7 +470,7 @@ async function prepareShot(file,pin){
    if(pin)markMap(ctx,pin)
    for(const quality of [.91,.82,.72]){
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality))
-    if(blob?.type==='image/jpeg'&&blob.size<=8*1024*1024){
+    if(blob?.type==='image/jpeg'&&blob.size<=maxBytes){
      return await new Promise((resolve,reject)=>{
       const reader=new FileReader()
       reader.onload=()=>resolve(reader.result)
@@ -507,7 +507,7 @@ function attachScreens(form,shots,onUpdate){
  }
  async function add(files){
   if(preparing||busy||zone.closest?.('[hidden]'))return
-  if(shots.length+files.length>4){error.textContent='К заказу можно прикрепить до 4 скриншотов.';return}
+  if(shots.length+files.length>8){error.textContent='Можно прикрепить до 8 скриншотов.';return}
   preparing=true
   onUpdate?.(true)
   if(onUpdate)delete error.dataset.error
@@ -528,29 +528,77 @@ function attachScreens(form,shots,onUpdate){
  form.ondragleave=()=>zone.classList.remove('over')
  form.ondrop=e=>{e.preventDefault();zone.classList.remove('over');add([...e.dataTransfer.files])}
 }
+function bindPin(panel,pin,waiting,onPin){
+  const map=panel.querySelector('.deliveryMap img')
+  if(map){
+   const box=map.parentElement
+   function paint(){
+    if(!pin)return
+    box.style.setProperty('--x',pin.x*100+'%')
+    box.style.setProperty('--y',pin.y*100+'%')
+    box.classList.add('pinned')
+   }
+   map.onclick=e=>{
+    if(busy||waiting)return
+    const rect=map.getBoundingClientRect()
+    pin={x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height}
+    paint();onPin(pin)
+   }
+   paint()
+  }
+}
+async function markedScreens(shots,pin){
+ const blob=await (await fetch(shots[0])).blob()
+ const marked=await prepareShot(blob,pin)
+ const all=[marked,...shots.slice(1)]
+ const budget=16*1024*1024
+ if(all.reduce((sum,url)=>sum+url.length*.75,0)>budget){
+  for(let i=0;i<all.length;i++){
+   if(all[i].length*.75<=budget/all.length)continue
+   const image=await (await fetch(all[i])).blob()
+   all[i]=await prepareShot(image,null,Math.floor(budget/all.length))
+  }
+ }
+ return all.map(url=>url.split(',')[1])
+}
 function checkout(){
  if(isGuest())return gate()
+ let pin=null,first,processing=false
  const shots=[],methods=orderMethods(cart),pricing=quote(state,book,cart,methods)
  popup('Доставка на фронт',`<div class="summary">${lines(cart)}</div>${bill(pricing)}
  ${Object.keys(cart).some(i=>!available(i))?'<p>Для части заказа нет завода или технологии. Возможна задержка.</p>':''}
  <label>Игровой ник<input required name="nick" maxlength="40" value="${esc(key?localStorage.nick||'':account.nick)}" ${key?'':'readonly'}></label>
  <label>Куда доставить<input required name="to" maxlength="100" placeholder="Регион, база, квадрат"></label>
  <label>Комментарий<textarea name="note" maxlength="300"></textarea></label>
- <p class="mapRequired">Прикрепите скриншот карты с отмеченной точкой доставки. *</p>
+ <section class="handover destination">
+ <p class="mapRequired">1. Добавьте карту и нажмите на точку доставки. *</p>
+ <p class="mapRequired">2. Приложите отдельный снимок точки или склада. *</p>
  <label class="drop"><input id="file" type="file" multiple accept="image/png,image/jpeg,image/webp">
  <b>＋ Добавить скриншоты</b><span>Перетащите сюда или вставьте через Ctrl+V</span></label>
- <p class="hint">Первое изображение — карта доставки. До 4 файлов по 15 МБ, автосжатие до 8 МБ · PNG, JPEG, WebP<br>Доступны вам, исполнителям и управляющим.</p>
- <div class="shots"></div><div class="uploadInfo" role="status"></div>`,'Заказать',async f=>{
+ <p class="hint">До 8 файлов по 15 МБ · PNG, JPEG, WebP<br>Доступны вам, исполнителям и управляющим.</p>
+ <div class="shots"></div><div class="uploadInfo" role="status"></div></section>`,'Заказать',async f=>{
  const button=$('dialog .primary')
- if(!shots.length)throw Error('Прикрепите скриншот карты с отмеченной точкой доставки.')
+ if(!pin||shots.length<2||shots[0]===shots[1])throw Error('Нужны карта и отдельный снимок точки или склада.')
  if(button.disabled)throw Error('Дождитесь подготовки изображений.')
  button.disabled=true
  button.textContent='Отправка…'
- try{state=await request('order',{...Object.fromEntries(f),cart,methods,pricing,screens:shots.map(url=>url.split(',')[1])})}
+ try{state=await request('order',{...Object.fromEntries(f),cart,methods,pricing,pin,screens:await markedScreens(shots,pin)})}
  finally{button.disabled=false;button.textContent='Заказать'}
  localStorage.nick=f.get('nick');cart={};choices={};delete localStorage.methods;delete localStorage.cart;page=1;toast('Заказ №'+state.orders[0].id+' принят');scrollTo(0,0)
  })
- attachScreens($('dialog form'),shots)
+ const form=$('dialog form'),panel=form.querySelector('.destination')
+ const info=form.querySelector('.uploadInfo'),button=form.querySelector('.primary')
+ function update(){
+  button.disabled=processing||!pin||shots.length<2||shots[0]===shots[1]
+  if(!processing&&!info.dataset.error)info.textContent=tr(!shots.length?'Добавьте карту':!pin?'Отметьте точку доставки на карте.':shots.length<2||shots[0]===shots[1]?'Нужны карта и отдельный снимок точки или склада.':'')
+ }
+ attachScreens(form,shots,waiting=>{
+  processing=waiting
+  if(first!==shots[0]){first=shots[0];pin=null}
+  bindPin(panel,pin,waiting,value=>{pin=value;update()})
+  update()
+ })
+ update()
 }
 function lines(c,methods=orderMethods(c)){
  return Object.entries(c).map(([i,v])=>`<div class="orderItem">${picture(i)}<span>${esc(state.items[i].name)}${packLabel(methodsFor(i)[methods?.[i]],v)}</span><b>× ${v}</b></div>`).join('')
@@ -581,6 +629,7 @@ function queueRow(o,i){
     <div><small>Куда доставить</small><p translate="no">${esc(o.to)}</p>${o.note?`<small>Комментарий</small><p translate="no">${esc(o.note)}</p>`:''}${gallery(o)}</div>
     <div>${bill(o.pricing)}<button class="estimate" onclick="showCosts(${i})">Ресурсы на заказ</button>${canDispatch()&&o.status<4?`<button class="primary" onclick="editStatus(${i},true)">Сдать заказ</button>`:''}</div>
     ${deliveryReports(o)}
+    ${key?`<div class="removeRow"><button class="removeOrder" onclick="deleteOrder(${o.id})">Удалить заказ</button></div>`:''}
    </div>
   </details>
   ${canDispatch()?`<button class="queueEdit" onclick="editStatus(${i})">Изменить</button>`:''}
@@ -599,6 +648,19 @@ function orders(){
 }
 async function save(action,data={}){
  state=await request('manage',{action,revision:state.revision,...data})
+}
+function deleteOrder(id){
+ if(!key||busy)return
+ const order=state.orders.find(o=>o.id===id)
+ if(!order)return
+ popup('Удалить заказ №'+id+'?',`<p translate="no">${esc(order.nick)} → ${esc(order.to)}</p>
+ <p>Заказ, все скриншоты и отчёты о доставке будут удалены без возможности восстановления.</p>
+ <label>Для подтверждения введите номер заказа<input name="confirmation" inputmode="numeric" pattern="${id}" required autocomplete="off"></label>`,'Удалить навсегда',async f=>{
+  if(f.get('confirmation')!==String(id))throw Error('Проверьте номер заказа.')
+  await save('deleteOrder',{id})
+  openOrders.delete(id)
+  toast('Заказ удалён')
+ })
 }
 function deliveryReports(o){
  return (o.reports||[]).map(r=>`<section class="receipt">
@@ -634,7 +696,7 @@ function editStatus(i,deliver=false){
  <label>Статус<select name="status">${statuses.map((x,j)=>`<option value="${j}" ${j===o.status?'selected':''}>${x}</option>`).join('')}</select></label>
  <section class="handover" hidden>
  <h3>Подтверждение доставки</h3>
- <p>Сначала добавьте карту и нажмите на точку разгрузки. Затем приложите от одного до трёх снимков места хранения.</p>
+ <p>Сначала добавьте карту и нажмите на точку разгрузки. Затем приложите от одного до семи снимков места хранения.</p>
  <label class="drop"><input id="file" type="file" multiple accept="image/png,image/jpeg,image/webp">
  <b>＋ Добавить скриншоты</b><span>Перетащите сюда или вставьте через Ctrl+V</span></label>
  <div class="shots"></div><div class="uploadInfo" role="status"></div>
@@ -646,9 +708,7 @@ function editStatus(i,deliver=false){
   if(!pin||shots.length<2||processing)throw Error('Нужны карта и отдельный снимок места разгрузки.')
   status.disabled=true;submit.disabled=true;submit.textContent=tr('Отправка…')
   try{
-   const blob=await (await fetch(shots[0])).blob()
-   const marked=await prepareShot(blob,pin)
-   await save('status',{...data,pin,note:f.get('note'),screens:[marked,...shots.slice(1)].map(url=>url.split(',')[1])})
+   await save('status',{...data,pin,note:f.get('note'),screens:await markedScreens(shots,pin)})
    openOrders.add(o.id)
    if(queueTab===1||queueTab===3)queueTab=2
    toast('Подтверждение доставки сохранено')
@@ -668,23 +728,7 @@ function editStatus(i,deliver=false){
  function syncMap(waiting){
   processing=waiting
   if(first!==shots[0]){first=shots[0];pin=null}
-  const map=panel.querySelector('.deliveryMap img')
-  if(map){
-   const box=map.parentElement
-   function paint(){
-    if(!pin)return
-    box.style.setProperty('--x',pin.x*100+'%')
-    box.style.setProperty('--y',pin.y*100+'%')
-    box.classList.add('pinned')
-   }
-   map.onclick=e=>{
-    if(busy||processing)return
-    const rect=map.getBoundingClientRect()
-    pin={x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height}
-    paint();update()
-   }
-   paint()
-  }
+  bindPin(panel,pin,waiting,value=>{pin=value;update()})
   update()
  }
  status.onchange=update
