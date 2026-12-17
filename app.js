@@ -454,16 +454,26 @@ async function prepareShot(file){
  if(file.size>15*1024*1024)throw Error('Размер файла превышает 15 МБ.')
  const image=await createImageBitmap(file).catch(()=>{throw Error('Не удалось открыть скриншот.')})
  const canvas=document.createElement('canvas')
- const scale=Math.min(1,2560/Math.max(image.width,image.height))
- canvas.width=Math.max(1,Math.round(image.width*scale))
- canvas.height=Math.max(1,Math.round(image.height*scale))
- const ctx=canvas.getContext('2d',{alpha:false})
- ctx.drawImage(image,0,0,canvas.width,canvas.height)
- image.close()
- for(const quality of [.91,.78,.62]){
-  const encoded=canvas.toDataURL('image/jpeg',quality)
-  if(encoded.startsWith('data:image/jpeg;base64,')&&encoded.length<=4194304+23)return encoded
- }
+ try{
+  for(const edge of [4096,2560,1600]){
+   const scale=Math.min(1,edge/Math.max(image.width,image.height))
+   canvas.width=Math.max(1,Math.round(image.width*scale))
+   canvas.height=Math.max(1,Math.round(image.height*scale))
+   const ctx=canvas.getContext('2d',{alpha:false})
+   ctx.drawImage(image,0,0,canvas.width,canvas.height)
+   for(const quality of [.91,.82,.72]){
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality))
+    if(blob?.type==='image/jpeg'&&blob.size<=8*1024*1024){
+     return await new Promise((resolve,reject)=>{
+      const reader=new FileReader()
+      reader.onload=()=>resolve(reader.result)
+      reader.onerror=()=>reject(reader.error)
+      reader.readAsDataURL(blob)
+     })
+    }
+   }
+  }
+ }finally{image.close();canvas.width=canvas.height=0}
  throw Error('Слишком большое изображение. Уменьшите разрешение.')
 }
 function attachScreens(form,shots){
@@ -517,7 +527,7 @@ function checkout(){
  <p class="mapRequired">Прикрепите скриншот карты с отмеченной точкой доставки. *</p>
  <label class="drop"><input id="file" type="file" multiple accept="image/png,image/jpeg,image/webp">
  <b>＋ Добавить скриншоты</b><span>Перетащите сюда или вставьте через Ctrl+V</span></label>
- <p class="hint">Первое изображение — карта доставки. До 4 файлов по 15 МБ · PNG, JPEG, WebP<br>Видны всем в очереди заказов.</p>
+ <p class="hint">Первое изображение — карта доставки. До 4 файлов по 15 МБ, автосжатие до 8 МБ · PNG, JPEG, WebP<br>Видны всем в очереди заказов.</p>
  <div class="shots"></div><div class="uploadInfo" role="status"></div>`,'Заказать',async f=>{
  const button=$('dialog .primary')
  if(!shots.length)throw Error('Прикрепите скриншот карты с отмеченной точкой доставки.')
@@ -618,7 +628,7 @@ function gate(){
  }
  box.innerHTML+=`<p>Прикрепите два разных скриншота из текущей игры. Их увидят только управляющие. Снимки удаляются после решения или через 7 дней.</p>
  <form>${['Экран игрока · F1','Защищённая карта · N'].map((name,i)=>`<label class="proof"><b>${i+1}. ${name}</b><input type="file" accept="image/png,image/jpeg,image/webp" required><img hidden alt="${name}"></label>`).join('')}
- <p>PNG, JPEG или WebP до 15 МБ каждый. Скрывайте личные данные, не относящиеся к проверке.</p>
+ <p>PNG, JPEG или WebP до 15 МБ каждый. Автосжатие до 8 МБ. Скрывайте личные данные, не относящиеся к проверке.</p>
  <button class="primary">Отправить на проверку</button></form>`
  const form=$('.gate form')
  const proofs=[...form.querySelectorAll('input')]
