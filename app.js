@@ -590,6 +590,11 @@ async function signOut(){
 function exitButton(){
  return `<button class="exit" onclick="signOut()" title="${esc(account.nick)}">Выйти</button>`
 }
+function cleanManagerKey(value){
+ const raw=String(value||'').trim()
+ const key=raw.replace(/^\d+[.)]\s*/,'').replace(/[\s\u200B-\u200D\uFEFF]/g,'')
+ return /^(?:[a-f0-9]{32}|[a-f0-9]{64})$/i.test(key)?key.toLowerCase():raw
+}
 function gate(){
  state=undefined
  key=false
@@ -608,6 +613,7 @@ function gate(){
   <button class="primary">${signup?'Продолжить':'Войти'}</button></form>
   <div class="switches">${[['login','Вход игрока'],['register','Подать заявку'],['manager','Управляющий']].filter(([m])=>m!==authMode).map(([m,label])=>`<button onclick="authMode='${m}';gate()">${label}</button>`).join('')}</div>`
   return accountForm($('.gate form'),async f=>{
+   if(manager)f.set('key',cleanManagerKey(f.get('key')))
    return request('auth',{mode:authMode,...Object.fromEntries(f)})
   })
  }
