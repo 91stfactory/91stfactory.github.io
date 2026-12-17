@@ -296,7 +296,21 @@ function showCosts(index){
  modal.showModal()
 }
 
+function canDispatch(){return key||account?.role==='operator'}
+function isGuest(){return account?.status==='guest'}
+async function previewCatalog(){
+ page=0;key=false;players=[];account={status:'guest'}
+ $('nav').innerHTML=exitButton()
+ main.innerHTML='<p>Загрузка каталога…</p>'
+ try{
+  const data=await (await fetch('/guest-v1.json')).json()
+  if(!isGuest()||$('.gate')?.isConnected)return
+  state=data.state;book=data.book;render()
+ }catch{gate()}
+}
 function render(){
+ if(isGuest())page=0
+ if(page===2&&!key)page=0
  draft=null;loadLists()
  resources=new Map(state.items.map(x=>[x.code,x]))
  const rocket=state.items.find(x=>x.code==='BattleTankAAAmmo')
@@ -304,9 +318,10 @@ function render(){
  for(const i of Object.keys(cart))if(!state.items[i]||state.items[i].hidden)delete cart[i]
  for(const i of Object.keys(cart))normalizePack(i)
  localStorage.cart=JSON.stringify(cart)
- $('nav').innerHTML=pages.slice(0,key?3:2).map((n,i)=>`<button class="${i===page?'on':''}" onclick="go(${i})">${n}</button>`).join('')+exitButton()
+ $('nav').innerHTML=pages.slice(0,isGuest()?1:key?3:2).map((n,i)=>`<button class="${i===page?'on':''}" onclick="go(${i})">${n}</button>`).join('')+exitButton()
  const title=['Каталог снабжения','Очередь заказов','Управление заводами'][page]
- main.innerHTML=`${page?'<h1>'+title+'</h1>':''}<div id="body"></div>`
+ const notice=isGuest()?'<div class="guestNotice"><strong>Авторизуйтесь, чтобы делать заказы</strong><span>Цены и доступность уточняются после входа.</span><button onclick="gate()">Войти</button></div>':''
+ main.innerHTML=`${notice}${page?'<h1>'+title+'</h1>':''}<div id="body"></div>`
  if(page===1)return orders()
  if(page===2)return manage()
  $('#body').innerHTML=`${factoryPanel()}<div class="layout">
@@ -501,14 +516,16 @@ function attachScreens(form,shots){
   finally{preparing=false;file.disabled=false;submit.disabled=!shots.length}
  }
  file.onchange=()=>{add([...file.files]);file.value=''}
- form.onpaste=e=>{
-  if(e.clipboardData.files.length){e.preventDefault();add([...e.clipboardData.files])}
+ form.pasteShots=e=>{
+  const files=Array.from(e.clipboardData?.files||[]).filter(f=>f.type.startsWith('image/'))
+  if(files.length){e.preventDefault();add(files)}
  }
  form.ondragover=e=>{e.preventDefault();zone.classList.add('over')}
  form.ondragleave=()=>zone.classList.remove('over')
  form.ondrop=e=>{e.preventDefault();zone.classList.remove('over');add([...e.dataTransfer.files])}
 }
 function checkout(){
+ if(isGuest())return gate()
  const shots=[],methods=orderMethods(cart),pricing=quote(state,book,cart,methods)
  popup('Доставка на фронт',`<div class="summary">${lines(cart)}</div>${bill(pricing)}
  ${Object.keys(cart).some(i=>!available(i))?'<p>Для части заказа нет завода или технологии. Возможна задержка.</p>':''}
@@ -518,7 +535,7 @@ function checkout(){
  <p class="mapRequired">Прикрепите скриншот карты с отмеченной точкой доставки. *</p>
  <label class="drop"><input id="file" type="file" multiple accept="image/png,image/jpeg,image/webp">
  <b>＋ Добавить скриншоты</b><span>Перетащите сюда или вставьте через Ctrl+V</span></label>
- <p class="hint">Первое изображение — карта доставки. До 4 файлов по 15 МБ, автосжатие до 8 МБ · PNG, JPEG, WebP<br>Видны всем в очереди заказов.</p>
+ <p class="hint">Первое изображение — карта доставки. До 4 файлов по 15 МБ, автосжатие до 8 МБ · PNG, JPEG, WebP<br>Доступны вам, исполнителям и управляющим.</p>
  <div class="shots"></div><div class="uploadInfo" role="status"></div>`,'Заказать',async f=>{
  const button=$('dialog .primary')
  if(!shots.length)throw Error('Прикрепите скриншот карты с отмеченной точкой доставки.')
@@ -561,7 +578,7 @@ function queueRow(o,i){
     <div>${bill(o.pricing)}<button class="estimate" onclick="showCosts(${i})">Ресурсы на заказ</button></div>
    </div>
   </details>
-  ${key?`<button class="queueEdit" onclick="editStatus(${i})">Изменить</button>`:''}
+  ${canDispatch()?`<button class="queueEdit" onclick="editStatus(${i})">Изменить</button>`:''}
  </section>`
 }
 function orders(){
@@ -570,7 +587,7 @@ function orders(){
  const shown=rows.filter(row=>!queueTab||row.tab===queueTab)
  const filters=tabs.map((label,j)=>`<button aria-pressed="${queueTab===j}" onclick="queueTab=${j};orders()">${label} <b>${j?rows.filter(row=>row.tab===j).length:rows.length}</b></button>`).join('')
  $('#body').innerHTML=`<div class="queueTabs">${filters}</div>
- <div class="queueTable ${key?'canEdit':''}">
+ <div class="queueTable ${canDispatch()?'canEdit':''}">
  ${shown.length?`<div class="queueGrid queueHead"><span>Заказ</span><span>Заказчик</span><span>Предметы</span><span>Статус</span><span>Ответственный</span></div>
  ${shown.map(({o,i})=>queueRow(o,i)).join('')}`:'<p class="queueEmpty">Заказов пока нет</p>'}
  </div>`
@@ -588,6 +605,7 @@ async function signOut(){
  try{await request('logout',{});location.reload()}catch(err){toast(err.message)}
 }
 function exitButton(){
+ if(isGuest())return '<button class="exit" onclick="gate()">Войти</button>'
  return `<button class="exit" onclick="signOut()" title="${esc(account.nick)}">Выйти</button>`
 }
 function pasteProof(e,inputs){
@@ -611,6 +629,7 @@ function pasteProof(e,inputs){
  }
 }
 document.onpaste=e=>{
+ if(modal.open)return modal.querySelector('form')?.pasteShots?.(e)
  const inputs=Array.from(document.querySelectorAll('.gate .proof input[type=file]'))
  pasteProof(e,inputs)
 }
@@ -620,12 +639,13 @@ function cleanManagerKey(value){
  return /^(?:[a-f0-9]{32}|[a-f0-9]{64})$/i.test(key)?key.toLowerCase():raw
 }
 function gate(){
+ page=0;book=undefined
  state=undefined
  key=false
  players=[]
  if(modal.open)modal.close()
  const guest=account.status==='guest'
- $('nav').innerHTML=guest?'':exitButton()
+ $('nav').innerHTML=guest?'<button onclick="previewCatalog()">Каталог</button>':exitButton()
  main.innerHTML='<div class="gate panel"></div>'
  const box=$('.gate')
  if(guest){
@@ -727,12 +747,24 @@ function manage(){
    <h3><span translate="no">${esc(x.nick)}</span> · ${new Date(x.submitted).toLocaleString('ru')}</h3>
    <div class="proofs">${['f1','map'].map((kind,i)=>privateShot('/proof/'+x.id+'/'+kind,i?'Карта · N':'Игрок · F1','Открыть скриншот')).join('')}</div>
    <button onclick="decide(${x.id},'approved')">Одобрить</button><button onclick="decide(${x.id},'rejected')">Отклонить</button></div>`).join('')||'<p>Новых заявок нет.</p>'}
-   <h3>Участники · ${approved.length}</h3>${approved.map(x=>`<div class="member"><span translate="no">${esc(x.nick)}</span><button onclick="decide(${x.id},'revoked')">Отозвать доступ</button></div>`).join('')}`
+   <h3>Участники · ${approved.length}</h3><p>Заказчик видит свои заказы. Исполнитель видит всю очередь и карты доставки, меняет статус и ответственного.</p>${approved.map(x=>`<div class="member"><span translate="no">${esc(x.nick)}</span><label>Роль <select aria-label="Роль" onchange="assignRole(${x.id},this.value)"><option value="player">Заказчик</option><option value="operator" ${x.role==='operator'?'selected':''}>Исполнитель</option></select></label><button onclick="decide(${x.id},'revoked')">Отозвать доступ</button></div>`).join('')}`
   return
  }
  const factory=adminTab==='factories'
  $('#admin').innerHTML=`${factory?"":stagePicker()}<div class="adminTools"><input type="search" value="${esc(factory?factoryQuery:itemQuery)}" placeholder="${factory?'Найти предприятие':'Найти предмет'} или категорию…" oninput="${factory?'factoryQuery':'itemQuery'}=this.value;adminRows()"><button onclick="${factory?'newFactory()':'edit(-1)'}">＋ ${factory?'Предприятие':'Предмет'}</button></div><div id="adminRows"></div>`
  adminRows()
+}
+async function assignRole(id,role){
+ const member=players.find(p=>p.id===id)
+ if(!member||busy)return manage()
+ if(role==='operator'&&!confirm(member.nick+' — '+tr('открыть всю очередь и карты доставки?')))return manage()
+ busy=true
+ try{
+  await request('role',{id,role})
+  member.role=role
+  toast('Роль сохранена')
+ }catch(e){toast(e.message)}
+ finally{busy=false;if(page===2)manage()}
 }
 async function decide(id,decision){
  const nick=players.find(x=>x.id===id)?.nick
@@ -752,19 +784,20 @@ let syncing=false
 async function refresh(bootstrap){
  if(!bootstrap&&(busy||syncing||document.hidden))return
  if(onPages&&!sessionStorage.factorySession){
-  if(account?.status!=='guest'){account={status:'guest'};gate()}
+  if(!isGuest())await previewCatalog()
   return
  }
  syncing=true
  try{
   const prev=state
-  const {actor,state:s,book:recipes,players:list=[]}=bootstrap||await request('sync',{revision:prev?.revision,count:prev?.orders.length,version:prev?.version,book:!book})
+  const {actor,state:s,book:recipes,players:list=[]}=bootstrap||await request('sync',{revision:prev?.revision,count:prev?.orders.length,role:account?.role,version:prev?.version,book:!book})
   if(busy||prev!==state)return
   if(account&&(account.id!==actor.id||account.manager!==actor.manager)){location.reload();return}
+  if(account?.role!==actor.role&&prev){location.reload();return}
   const changed=account?.status!==actor.status
   account=actor
   if(actor.status!=='approved'){
-   if(actor.status==='guest')delete sessionStorage.factorySession
+   if(actor.status==='guest'){delete sessionStorage.factorySession;if(changed)await previewCatalog();return}
    if(changed)gate()
    return
   }

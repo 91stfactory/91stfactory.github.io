@@ -9,7 +9,7 @@ const groupsUI={
  picks:['Подборки',{favorite:'Избранное',essential:'Первая необходимость',recent:'За последние 7 дней',popular:'Часто заказывают',trade:'Для торговли',current:'До текущего этапа'}]
 }
 let filters={},draft=null,historyStats=[],favorites=[],presets=[]
-function storageKey(name){return 'fox.'+(account?.id||'manager')+'.'+name}
+function storageKey(name){return 'fox.'+(account?.id||(account?.status==='guest'?'guest':'manager'))+'.'+name}
 function loadLists(){
  favorites=JSON.parse(localStorage[storageKey('stars')]||'[]')
  presets=JSON.parse(localStorage[storageKey('sets')]||'[]')

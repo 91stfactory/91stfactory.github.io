@@ -418,3 +418,11 @@ details[open] .ticket:before{content:'▾'}
 .mapRequired{color:var(--gold);font-size:14px;font-weight:bold}
 .shots .deliveryMap{outline:2px solid var(--gold);outline-offset:1px}
 .shots .deliveryMap:after{content:'1';position:absolute;bottom:2px;left:2px;background:var(--gold);padding:1px 6px;color:#16191a;font-weight:bold;pointer-events:none}
+
+.guestNotice{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;padding:10px 16px;margin-bottom:16px;background:#282722;border:var(--border);border-left:3px solid var(--gold);border-radius:4px}
+.guestNotice strong{color:var(--gold)}
+.guestNotice span{color:#c3c4bf;font-size:.92em}
+.guestNotice button{margin-left:auto;background:var(--gold);color:#171a18;font-weight:700;padding:7px 22px}
+.member>span{flex:1;overflow-wrap:anywhere}
+.member label{display:flex;align-items:center;gap:10px;margin:0}
+.member select{width:auto;margin:0}
