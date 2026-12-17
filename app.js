@@ -10,24 +10,15 @@ function toast(msg){
  timer=setTimeout(()=>$('#toast').textContent='',4500)
 }
 const onPages=typeof location!=='undefined'&&location.origin==='https://91stfactory.github.io'
-let backend='',resolvedAt=0
+const backend='https://kvmbrurbgroqchdctbuh.supabase.co/functions/v1/factory'
 async function apiFetch(path,options={}){
  if(!onPages)return fetch('/'+path,options)
- if(!backend||Date.now()-resolvedAt>60000){
-  const cfg=await fetch('/endpoint.json?m='+Math.floor(Date.now()/60000),{cache:'no-store',redirect:'error'})
-  const {url}=await cfg.json()
-  if(!/^https:\/\/[a-z0-9-]+\.app\.lhr\.life$/.test(url))throw Error('Нет связи с сервером')
-  backend=url
-  resolvedAt=Date.now()
- }
  const headers={...options.headers}
  if(sessionStorage.factorySession)headers.Authorization='Bearer '+sessionStorage.factorySession
  try{
-  const response=await fetch(backend+'/'+path,{...options,headers,credentials:'omit',redirect:'error',signal:AbortSignal.timeout(120000)})
-  if(response.status>=500||response.status===404)resolvedAt=0
+  const response=await fetch(backend+'/'+path+'?forceFunctionRegion=ap-northeast-1',{...options,headers,credentials:'omit',redirect:'error',signal:AbortSignal.timeout(120000)})
   return response
  }catch{
-  resolvedAt=0
   throw Error('Нет связи с сервером')
  }
 }
