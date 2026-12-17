@@ -448,3 +448,16 @@ dialog:has(.handover:not([hidden])){width:min(760px,95vw);max-height:92vh;overfl
 .handover .mapRequired{color:var(--gold);margin:5px 0}
 .destination .shots>div:nth-child(2){outline:2px solid #9bb9a5;outline-offset:1px}
 .destination .shots>div:nth-child(2):after{content:'2';position:absolute;bottom:2px;left:2px;padding:1px 6px;background:#9bb9a5;color:#16191a;pointer-events:none}
+
+.customerActions,.discussion{grid-column:1/-1;border-top:var(--border);padding-top:14px}
+.customerActions,.replaceShots,.editLine{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.replaceShots input{margin:0;width:auto}
+.editLine{margin-bottom:10px}
+.editLine span{flex:1}
+.editLine img{width:36px;height:36px;object-fit:contain}
+.editLine input{width:90px;margin:0}
+.discussion strong{color:var(--gold)}
+.discussion article{padding:10px 14px;margin-top:8px;display:block}
+.discussion article p{margin:6px 0 0}
+.discussion button{display:block;margin-top:12px}
+dialog:has(.editList){width:min(720px,95vw);max-height:92vh;overflow-y:auto}

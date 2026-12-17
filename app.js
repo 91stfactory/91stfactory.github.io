@@ -561,36 +561,119 @@ async function markedScreens(shots,pin){
  }
  return all.map(url=>url.split(',')[1])
 }
-function checkout(){
+function customerCanEdit(o){
+ return Number.isInteger(account?.id)&&o.playerId===account.id&&o.status===0&&!o.owner&&!o.taken&&!o.reports?.length
+}
+function customerActions(o){
+ if(!customerCanEdit(o))return ''
+ return `<div class="customerActions"><button onclick="editOwnOrder(${o.id})">Редактировать заказ</button><button class="removeOrder" onclick="cancelOwnOrder(${o.id})">Отменить заказ</button></div>`
+}
+function editOwnOrder(id){
+ const o=state.orders.find(x=>x.id===id)
+ if(o&&customerCanEdit(o))checkout(o)
+}
+function cancelOwnOrder(id){
+ const o=state.orders.find(x=>x.id===id)
+ if(!o||!customerCanEdit(o))return
+ popup('Отменить заказ №'+id+'?',`<p translate="no">${esc(o.to)}</p>${lines(o.cart,o.methods)}`,'Подтвердить отмену',async()=>{
+  await save('cancelOrder',{id,editVersion:o.editVersion||0})
+  queueTab=3;openOrders.add(id);toast('Заказ отменён')
+ })
+}
+function discussion(o){
+ const messages=(o.comments||[]).map(c=>`<article><b translate="no">${esc(c.author)}</b> <small>${{manager:'Управляющий',operator:'Исполнитель',player:'Заказчик'}[c.role]} · ${new Date(c.time).toLocaleString(locale)}</small><p translate="no">${esc(c.text)}</p></article>`).join('')
+ if(!messages&&o.status>=4)return ''
+ return `<section class="discussion"><strong>Обсуждение · ${o.comments?.length||0}</strong>${messages}${o.status<4?`<button onclick="writeComment(${o.id})">Добавить комментарий</button>`:''}</section>`
+}
+function writeComment(id){
+ const order=state.orders.find(o=>o.id===id)
+ if(!order||order.status>=4)return
+ popup('Заказ №'+id,`<label>Комментарий<textarea name="text" required maxlength="500" rows="4" autofocus></textarea></label>`,'Отправить',async f=>{
+  const text=f.get('text').trim()
+  if(!text)throw Error('Введите комментарий.')
+  await save('comment',{id,text})
+  openOrders.add(id)
+ })
+}
+function editContents(form,order,items,methods){
+ const list=form.querySelector('.editList'),picker=form.querySelector('.addItem'),price=form.querySelector('.editPrice')
+ function total(){
+  const ids=Object.keys(items)
+  const same=ids.length===Object.keys(order.cart).length&&ids.every(i=>items[i]===order.cart[i]&&methods[i]===order.methods?.[i])
+  price.innerHTML=ids.length?bill(same?order.pricing:quote(state,book,items,methods)):'<p>Добавьте предметы из каталога</p>'
+ }
+ function draw(){
+  list.innerHTML=Object.entries(items).map(([i,n])=>{
+   const size=crateSize(methodsFor(i)[methods[i]??0])
+   return `<div class="editLine">${picture(i)}<span>${esc(state.items[i].name)}${size>1?' · × '+size:''}</span><input type="number" aria-label="Количество" required min="${size}" step="${size}" max="9999" value="${n}" data-item="${i}"><button type="button" aria-label="Удалить" data-remove="${i}">×</button></div>`
+  }).join('')
+  picker.innerHTML='<option value="">＋ '+tr('Добавить')+'</option>'+state.items.map((item,i)=>({item,i})).filter(({item,i})=>!item.hidden&&!(i in items)).sort((a,b)=>alphabet(a.item.name,b.item.name)).map(({item,i})=>`<option value="${i}">${esc(item.name)}</option>`).join('')
+  total()
+ }
+ list.oninput=e=>{
+  const i=e.target.dataset.item
+  if(i!==undefined){items[i]=e.target.valueAsNumber;total()}
+ }
+ list.onclick=e=>{
+  const i=e.target.dataset.remove
+  if(i!==undefined){delete items[i];delete methods[i];draw()}
+ }
+ picker.onchange=()=>{
+  const i=picker.value
+  if(!i)return
+  if(methodsFor(i).length)methods[i]=methodIndex(i)
+  items[i]=crateSize(methodsFor(i)[methods[i]])
+  draw()
+ }
+ draw()
+}
+function checkout(order){
  if(isGuest())return gate()
  let pin=null,first,processing=false
- const shots=[],methods=orderMethods(cart),pricing=quote(state,book,cart,methods)
- popup('Доставка на фронт',`<div class="summary">${lines(cart)}</div>${bill(pricing)}
- ${Object.keys(cart).some(i=>!available(i))?'<p>Для части заказа нет завода или технологии. Возможна задержка.</p>':''}
+ const items=order?{...order.cart}:cart
+ const shots=[],methods=order?{...order.methods}:orderMethods(cart)
+ const action=order?'Сохранить':'Заказать'
+ popup(order?'Заказ №'+order.id:'Доставка на фронт',`${order?'<div class="editList"></div><select class="addItem" aria-label="Добавить"></select><div class="editPrice"></div>':'<div class="summary">'+lines(items)+'</div>'+bill(quote(state,book,items,methods))}
+ ${Object.keys(items).some(i=>!available(i))?'<p>Для части заказа нет завода или технологии. Возможна задержка.</p>':''}
  <label>Игровой ник<input required name="nick" maxlength="40" value="${esc(key?localStorage.nick||'':account.nick)}" ${key?'':'readonly'}></label>
- <label>Куда доставить<input required name="to" maxlength="100" placeholder="Регион, база, квадрат"></label>
- <label>Комментарий<textarea name="note" maxlength="300"></textarea></label>
- <section class="handover destination">
+ <label>Куда доставить<input required name="to" maxlength="100" value="${esc(order?.to||'')}" placeholder="Регион, база, квадрат"></label>
+ <label>Комментарий к заказу<textarea name="note" maxlength="300">${esc(order?.note||'')}</textarea></label>
+ ${order?'<label class="replaceShots"><input type="checkbox" name="replace"> Заменить карту и скриншоты</label>':''}
+ <section class="handover destination" ${order?'hidden':''}>
  <p class="mapRequired">1. Добавьте карту и нажмите на точку доставки. *</p>
  <p class="mapRequired">2. Приложите отдельный снимок точки или склада. *</p>
  <label class="drop"><input id="file" type="file" multiple accept="image/png,image/jpeg,image/webp">
  <b>＋ Добавить скриншоты</b><span>Перетащите сюда или вставьте через Ctrl+V</span></label>
  <p class="hint">До 8 файлов по 15 МБ · PNG, JPEG, WebP<br>Доступны вам, исполнителям и управляющим.</p>
- <div class="shots"></div><div class="uploadInfo" role="status"></div></section>`,'Заказать',async f=>{
+ <div class="shots"></div><div class="uploadInfo" role="status"></div></section>`,action,async f=>{
  const button=$('dialog .primary')
- if(!pin||shots.length<2||shots[0]===shots[1])throw Error('Нужны карта и отдельный снимок точки или склада.')
+ if(!Object.keys(items).length)throw Error('Добавьте предметы из каталога')
+ const replace=!order||f.has('replace')
+ if(replace&&(!pin||shots.length<2||shots[0]===shots[1]))throw Error('Нужны карта и отдельный снимок точки или склада.')
  if(button.disabled)throw Error('Дождитесь подготовки изображений.')
  button.disabled=true
  button.textContent='Отправка…'
- try{state=await request('order',{...Object.fromEntries(f),cart,methods,pricing,pin,screens:await markedScreens(shots,pin)})}
- finally{button.disabled=false;button.textContent='Заказать'}
+ try{
+  const data={...Object.fromEntries(f),cart:items,methods,pricing:quote(state,book,items,methods)}
+  if(replace)Object.assign(data,{pin,screens:await markedScreens(shots,pin)})
+  if(order){
+   await save('editOrder',{...data,id:order.id,editVersion:order.editVersion||0})
+   openOrders.add(order.id);toast('Заказ обновлён')
+   return
+  }
+  state=await request('order',data)
+ }finally{button.disabled=false;button.textContent=tr(action)}
  localStorage.nick=f.get('nick');cart={};choices={};delete localStorage.methods;delete localStorage.cart;page=1;toast('Заказ №'+state.orders[0].id+' принят');scrollTo(0,0)
  })
  const form=$('dialog form'),panel=form.querySelector('.destination')
  const info=form.querySelector('.uploadInfo'),button=form.querySelector('.primary')
  function update(){
-  button.disabled=processing||!pin||shots.length<2||shots[0]===shots[1]
+  button.disabled=processing||(!panel.hidden&&(!pin||shots.length<2||shots[0]===shots[1]))
   if(!processing&&!info.dataset.error)info.textContent=tr(!shots.length?'Добавьте карту':!pin?'Отметьте точку доставки на карте.':shots.length<2||shots[0]===shots[1]?'Нужны карта и отдельный снимок точки или склада.':'')
+ }
+ if(order){
+  editContents(form,order,items,methods)
+  form.elements.replace.onchange=e=>{panel.hidden=!e.target.checked;update()}
  }
  attachScreens(form,shots,waiting=>{
   processing=waiting
@@ -628,7 +711,9 @@ function queueRow(o,i){
     <div><small>Предметы</small>${lines(o.cart,o.methods||{})}</div>
     <div><small>Куда доставить</small><p translate="no">${esc(o.to)}</p>${o.note?`<small>Комментарий</small><p translate="no">${esc(o.note)}</p>`:''}${gallery(o)}</div>
     <div>${bill(o.pricing)}<button class="estimate" onclick="showCosts(${i})">Ресурсы на заказ</button>${canDispatch()&&o.status<4?`<button class="primary" onclick="editStatus(${i},true)">Сдать заказ</button>`:''}</div>
+    ${customerActions(o)}
     ${deliveryReports(o)}
+    ${discussion(o)}
     ${key?`<div class="removeRow"><button class="removeOrder" onclick="deleteOrder(${o.id})">Удалить заказ</button></div>`:''}
    </div>
   </details>

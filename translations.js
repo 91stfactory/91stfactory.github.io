@@ -1,4 +1,18 @@
 const translations={
+"Редактировать заказ":["Edit order","编辑订单","Editar pedido","Modifier la commande","Auftrag bearbeiten","Editar encomenda"],
+"Отменить заказ":["Cancel order","取消订单","Cancelar pedido","Annuler la commande","Auftrag stornieren","Cancelar encomenda"],
+"Подтвердить отмену":["Confirm cancellation","确认取消","Confirmar cancelación","Confirmer l’annulation","Stornierung bestätigen","Confirmar cancelamento"],
+"Заказ отменён":["Order cancelled","订单已取消","Pedido cancelado","Commande annulée","Auftrag storniert","Encomenda cancelada"],
+"Заказ обновлён":["Order updated","订单已更新","Pedido actualizado","Commande mise à jour","Auftrag aktualisiert","Encomenda atualizada"],
+"Комментарий к заказу":["Order comment","订单备注","Comentario del pedido","Commentaire de commande","Auftragskommentar","Comentário da encomenda"],
+"Заменить карту и скриншоты":["Replace map and screenshots","替换地图和截图","Reemplazar mapa y capturas","Remplacer la carte et les captures","Karte und Screenshots ersetzen","Substituir mapa e capturas"],
+"Обсуждение":["Discussion","讨论","Conversación","Discussion","Diskussion","Discussão"],
+"Добавить комментарий":["Add comment","添加评论","Añadir comentario","Ajouter un commentaire","Kommentar hinzufügen","Adicionar comentário"],
+"Введите комментарий.":["Enter a comment.","请输入评论。","Escribe un comentario.","Saisissez un commentaire.","Kommentar eingeben.","Introduza um comentário."],
+"Обсуждение завершено.":["Discussion closed.","讨论已结束。","Conversación cerrada.","Discussion terminée.","Diskussion beendet.","Discussão encerrada."],
+"Заказ уже взят в работу или закрыт.":["Order already assigned or closed.","订单已被接手或已关闭。","El pedido ya está asignado o cerrado.","Commande déjà attribuée ou clôturée.","Auftrag bereits übernommen oder geschlossen.","Encomenda já atribuída ou encerrada."],
+"Нет доступа к заказу.":["No access to this order.","无权访问该订单。","Sin acceso al pedido.","Accès à la commande refusé.","Kein Zugriff auf den Auftrag.","Sem acesso à encomenda."],
+
 "Удалить заказ":["Delete order","删除订单","Eliminar pedido","Supprimer la commande","Auftrag löschen","Eliminar encomenda"],
 "Удалить навсегда":["Delete permanently","永久删除","Eliminar definitivamente","Supprimer définitivement","Endgültig löschen","Eliminar definitivamente"],
 "Заказ удалён":["Order deleted","订单已删除","Pedido eliminado","Commande supprimée","Auftrag gelöscht","Encomenda eliminada"],
