@@ -590,6 +590,30 @@ async function signOut(){
 function exitButton(){
  return `<button class="exit" onclick="signOut()" title="${esc(account.nick)}">Выйти</button>`
 }
+function pasteProof(e,inputs){
+ if(busy||!inputs.length)return
+ const images=Array.from(e.clipboardData?.files||[]).filter(f=>/^image\/(png|jpeg|webp)$/.test(f.type))
+ if(!images.length)return
+ e.preventDefault()
+ const empty=inputs.filter(input=>!input.files.length)
+ const focused=inputs.find(input=>input===e.target)
+ if(focused&&empty.includes(focused))empty.unshift(...empty.splice(empty.indexOf(focused),1))
+ if(!empty.length&&focused)empty.push(focused)
+ if(!empty.length){toast('Для замены выберите поле клавишей Tab и нажмите Ctrl+V.');return}
+ for(const input of empty){
+  const file=images.shift()
+  if(!file)break
+  const transfer=new DataTransfer()
+  transfer.items.add(file)
+  input.files=transfer.files
+  input.dispatchEvent(new Event('change',{bubbles:true}))
+  input.blur()
+ }
+}
+document.onpaste=e=>{
+ const inputs=Array.from(document.querySelectorAll('.gate .proof input[type=file]'))
+ pasteProof(e,inputs)
+}
 function cleanManagerKey(value){
  const raw=String(value||'').trim()
  const key=raw.replace(/^\d+[.)]\s*/,'').replace(/[\s\u200B-\u200D\uFEFF]/g,'')
@@ -624,6 +648,7 @@ function gate(){
   return
  }
  box.innerHTML+=`<p>Прикрепите два разных скриншота из текущей игры. Их увидят только управляющие. Снимки удаляются после решения или через 7 дней.</p>
+ <p class="hint">Print Screen → Ctrl+V · F1 → N</p>
  <form>${['Экран игрока · F1','Защищённая карта · N'].map((name,i)=>`<label class="proof"><b>${i+1}. ${name}</b><input type="file" accept="image/png,image/jpeg,image/webp" required><img hidden alt="${name}"></label>`).join('')}
  <p>PNG, JPEG или WebP до 15 МБ каждый. Автосжатие до 8 МБ. Скрывайте личные данные, не относящиеся к проверке.</p>
  <button class="primary">Отправить на проверку</button></form>`
