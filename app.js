@@ -455,7 +455,7 @@ function bind(form,submit){
  finally{busy=false}
  }
 }
-async function prepareShot(file){
+async function prepareShot(file,pin){
  if(!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('Выберите PNG, JPEG или WebP.')
  if(file.size>15*1024*1024)throw Error('Размер файла превышает 15 МБ.')
  const image=await createImageBitmap(file).catch(()=>{throw Error('Не удалось открыть скриншот.')})
@@ -467,6 +467,7 @@ async function prepareShot(file){
    canvas.height=Math.max(1,Math.round(image.height*scale))
    const ctx=canvas.getContext('2d',{alpha:false})
    ctx.drawImage(image,0,0,canvas.width,canvas.height)
+   if(pin)markMap(ctx,pin)
    for(const quality of [.91,.82,.72]){
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality))
     if(blob?.type==='image/jpeg'&&blob.size<=8*1024*1024){
@@ -482,7 +483,7 @@ async function prepareShot(file){
  }finally{image.close();canvas.width=canvas.height=0}
  throw Error('Слишком большое изображение. Уменьшите разрешение.')
 }
-function attachScreens(form,shots){
+function attachScreens(form,shots,onUpdate){
  const file=form.querySelector('#file'),zone=form.querySelector('.drop'),error=form.querySelector('.uploadInfo')
  const list=form.querySelector('.shots'),submit=form.querySelector('.primary')
  submit.disabled=true
@@ -502,23 +503,26 @@ function attachScreens(form,shots){
    box.append(image,remove)
    list.append(box)
   })
+  onUpdate?.(preparing)
  }
  async function add(files){
-  if(preparing||busy)return
+  if(preparing||busy||zone.closest?.('[hidden]'))return
   if(shots.length+files.length>4){error.textContent='К заказу можно прикрепить до 4 скриншотов.';return}
   preparing=true
+  onUpdate?.(true)
+  if(onUpdate)delete error.dataset.error
   submit.disabled=file.disabled=true
   error.textContent='Подготовка скриншотов…'
   try{
    for(const f of files){shots.push(await prepareShot(f));preview()}
    error.textContent=''
-  }catch(e){error.textContent=e.message}
-  finally{preparing=false;file.disabled=false;submit.disabled=!shots.length}
+  }catch(e){error.textContent=e.message;if(onUpdate)error.dataset.error='1'}
+  finally{preparing=false;file.disabled=false;submit.disabled=!shots.length;onUpdate?.(false)}
  }
  file.onchange=()=>{add([...file.files]);file.value=''}
  form.pasteShots=e=>{
   const files=Array.from(e.clipboardData?.files||[]).filter(f=>f.type.startsWith('image/'))
-  if(files.length){e.preventDefault();add(files)}
+  if(files.length&&!zone.closest?.('[hidden]')){e.preventDefault();add(files)}
  }
  form.ondragover=e=>{e.preventDefault();zone.classList.add('over')}
  form.ondragleave=()=>zone.classList.remove('over')
@@ -575,7 +579,8 @@ function queueRow(o,i){
    <div class="queueDetail">
     <div><small>Предметы</small>${lines(o.cart,o.methods||{})}</div>
     <div><small>Куда доставить</small><p translate="no">${esc(o.to)}</p>${o.note?`<small>Комментарий</small><p translate="no">${esc(o.note)}</p>`:''}${gallery(o)}</div>
-    <div>${bill(o.pricing)}<button class="estimate" onclick="showCosts(${i})">Ресурсы на заказ</button></div>
+    <div>${bill(o.pricing)}<button class="estimate" onclick="showCosts(${i})">Ресурсы на заказ</button>${canDispatch()&&o.status<4?`<button class="primary" onclick="editStatus(${i},true)">Сдать заказ</button>`:''}</div>
+    ${deliveryReports(o)}
    </div>
   </details>
   ${canDispatch()?`<button class="queueEdit" onclick="editStatus(${i})">Изменить</button>`:''}
@@ -595,9 +600,96 @@ function orders(){
 async function save(action,data={}){
  state=await request('manage',{action,revision:state.revision,...data})
 }
-function editStatus(i){
- const o=state.orders[i]
- popup('Заказ №'+o.id,`<label>Ответственный<input name="owner" maxlength="40" value="${esc(o.owner)}"></label><select name="status">${statuses.map((x,j)=>`<option value="${j}" ${j===o.status?'selected':''}>${x}</option>`).join('')}</select>`,'Сохранить',f=>save('status',{id:o.id,owner:f.get('owner'),status:+f.get('status')}))
+function deliveryReports(o){
+ return (o.reports||[]).map(r=>`<section class="receipt">
+ <div><strong>Подтверждение доставки</strong>
+ <p translate="no">${esc(r.owner)} · ${new Date(r.time).toLocaleString(locale)}</p>
+ ${r.note?'<p translate="no">'+esc(r.note)+'</p>':''}</div>
+ <div><small>Точка разгрузки</small>${privateShot(r.screens[0],'','Точка разгрузки','receiptMap')}</div>
+ <div><small>Место хранения</small>${gallery({screens:r.screens.slice(1)})}</div>
+ </section>`).join('')
+}
+function markMap(ctx,{x,y}){
+ const {width:w,height:h}=ctx.canvas
+ const r=Math.max(6,Math.min(w,h)*.022)
+ ctx.save()
+ ctx.translate(w*x,h*y)
+ for(const [color,weight] of [['#101416',.44],['#fff',.31],['#eb3928',.19]]){
+  ctx.strokeStyle=color;ctx.lineWidth=r*weight
+  ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.stroke()
+  ctx.beginPath()
+  for(let n=0;n<4;n++){
+   ctx.moveTo(0,r*.58);ctx.lineTo(0,r*1.52);ctx.rotate(Math.PI/2)
+  }
+  ctx.stroke()
+ }
+ ctx.restore()
+}
+function editStatus(i,deliver=false){
+ const o=state.orders[i],shots=[]
+ let pin=null,first,processing=false
+ const requiresProof=()=>+status.value===4&&!(o.status===4&&o.reports?.length)
+ popup('Заказ №'+o.id,`<p translate="no">→ ${esc(o.to)}</p>
+ <label>Ответственный<input name="owner" maxlength="40" value="${esc(o.owner||(!key?account.nick:''))}"></label>
+ <label>Статус<select name="status">${statuses.map((x,j)=>`<option value="${j}" ${j===o.status?'selected':''}>${x}</option>`).join('')}</select></label>
+ <section class="handover" hidden>
+ <h3>Подтверждение доставки</h3>
+ <p>Сначала добавьте карту и нажмите на точку разгрузки. Затем приложите от одного до трёх снимков места хранения.</p>
+ <label class="drop"><input id="file" type="file" multiple accept="image/png,image/jpeg,image/webp">
+ <b>＋ Добавить скриншоты</b><span>Перетащите сюда или вставьте через Ctrl+V</span></label>
+ <div class="shots"></div><div class="uploadInfo" role="status"></div>
+ <label>Комментарий<textarea name="note" maxlength="300" placeholder="Например, второй ящик у входа"></textarea></label>
+ </section>`,'Сохранить',async f=>{
+  const data={id:o.id,owner:f.get('owner'),status:+f.get('status')}
+  if(!requiresProof())return save('status',data)
+  if(shots.length>1&&shots.slice(1).every(url=>url===shots[0]))throw Error('Нужны карта и отдельный снимок места разгрузки.')
+  if(!pin||shots.length<2||processing)throw Error('Нужны карта и отдельный снимок места разгрузки.')
+  status.disabled=true;submit.disabled=true;submit.textContent=tr('Отправка…')
+  try{
+   const blob=await (await fetch(shots[0])).blob()
+   const marked=await prepareShot(blob,pin)
+   await save('status',{...data,pin,note:f.get('note'),screens:[marked,...shots.slice(1)].map(url=>url.split(',')[1])})
+   openOrders.add(o.id)
+   if(queueTab===1||queueTab===3)queueTab=2
+   toast('Подтверждение доставки сохранено')
+  }finally{status.disabled=false;update()}
+ })
+ const form=$('dialog form'),status=form.elements.status,submit=form.querySelector('.primary')
+ if(deliver)status.value='4'
+ const panel=form.querySelector('.handover'),info=form.querySelector('.uploadInfo')
+ function update(){
+  const needed=requiresProof()
+  panel.hidden=!needed
+  form.elements.owner.required=+status.value>0&&+status.value<5
+  submit.textContent=tr(needed?'Сдать заказ':'Сохранить')
+  submit.disabled=processing||!!(needed&&(!pin||shots.length<2))
+  if(needed&&!processing&&!info.dataset.error)info.textContent=tr(!shots.length?'Добавьте карту':!pin?'Отметьте точку разгрузки на карте.':shots.length<2?'Добавьте снимок места хранения':'')
+ }
+ function syncMap(waiting){
+  processing=waiting
+  if(first!==shots[0]){first=shots[0];pin=null}
+  const map=panel.querySelector('.deliveryMap img')
+  if(map){
+   const box=map.parentElement
+   function paint(){
+    if(!pin)return
+    box.style.setProperty('--x',pin.x*100+'%')
+    box.style.setProperty('--y',pin.y*100+'%')
+    box.classList.add('pinned')
+   }
+   map.onclick=e=>{
+    if(busy||processing)return
+    const rect=map.getBoundingClientRect()
+    pin={x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height}
+    paint();update()
+   }
+   paint()
+  }
+  update()
+ }
+ status.onchange=update
+ attachScreens(form,shots,syncMap)
+ update()
 }
 let account,adminTab='access',players=[],factoryQuery='',itemQuery='',authMode='login'
 const alphabet=(a,b)=>tr(a).localeCompare(tr(b),locale,{numeric:true,sensitivity:'base'})

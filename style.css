@@ -426,3 +426,18 @@ details[open] .ticket:before{content:'▾'}
 .member>span{flex:1;overflow-wrap:anywhere}
 .member label{display:flex;align-items:center;gap:10px;margin:0}
 .member select{width:auto;margin:0}
+
+dialog:has(.handover:not([hidden])){width:min(760px,95vw);max-height:92vh;overflow-y:auto}
+.handover h3,.receipt strong{color:var(--gold)}
+.handover p,.handover .uploadInfo{color:#c3ccc9;font-size:14px}
+.handover .shots>div,.receipt .shots a{width:calc((100% - 16px)/3)}
+.handover .shots .deliveryMap{width:100%;overflow:hidden}
+.handover .deliveryMap img,.receiptMap img{display:block;width:100%;height:auto;aspect-ratio:auto;border:none;cursor:crosshair}
+.handover .deliveryMap:after{display:none}
+.handover .deliveryMap.pinned:before{content:'';position:absolute;left:var(--x);top:var(--y);transform:translate(-50%,-50%);border:3px solid #ef402d;outline:2px solid white;box-shadow:0 0 0 3px #111,inset 0 0 0 1px white;width:20px;height:20px;border-radius:50%;pointer-events:none}
+.receipt{grid-column:1/-1;border-top:var(--border);padding-top:16px;display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:18px}
+.receiptMap{display:block;margin-top:8px}
+.receiptMap img{cursor:zoom-in;border-radius:4px}
+.receipt .shots a:only-child{width:100%}
+.receipt .shots a:only-child img{aspect-ratio:auto}
+@media(max-width:760px){.receipt{grid-template-columns:1fr}}
