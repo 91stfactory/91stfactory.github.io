@@ -476,3 +476,10 @@ dialog.flagEditor{width:96vw;height:94dvh;padding:0;max-width:none;max-height:no
 .mapStage img{display:block;width:100%;height:auto;max-width:none;cursor:crosshair;user-select:none}
 @media(min-width:961px){body:has(.flagEditor[open]) .flagEditor{zoom:117.647%}}
 @media(max-width:600px){.flagBar{gap:6px;padding:8px}.flagBar strong{flex:1}.flagBar span{width:100%}}
+
+.pasteChoices{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:14px 0 10px}
+.pasteChoices span{font-size:13px;font-weight:700;color:#c3ccc9}
+.pasteChoices button{flex:1 1 auto;padding:10px 8px;font-size:14px;border:1px solid #474e4d;background:#171b1b;color:#c9cecb}
+.pasteChoices button[aria-pressed=true]{border-color:var(--gold);color:var(--gold);background:#342e22}
+.pasteChoices button[aria-pressed=true]::before{content:'✓ ';font-weight:bold}
+.pasteChoices button:hover{border-color:var(--gold)}

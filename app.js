@@ -483,7 +483,22 @@ async function prepareShot(file,pin,maxBytes=8*1024*1024){
  }finally{image.close();canvas.width=canvas.height=0}
  throw Error('Слишком большое изображение. Уменьшите разрешение.')
 }
+function pasteChoices(first,second){
+ return `<div class="pasteChoices" role="group" aria-label="Ctrl+V">
+ <span>Ctrl+V →</span><button type="button" aria-pressed="true">${first}</button><button type="button" aria-pressed="false">${second}</button></div>`
+}
+function pasteTarget(form){
+ const buttons=Array.from(form.querySelectorAll('.pasteChoices button'))
+ function select(index){
+  buttons.forEach((button,i)=>button.setAttribute('aria-pressed',String(i===index)))
+  form.pasteIndex=index
+ }
+ buttons.forEach((button,i)=>button.onclick=()=>select(i))
+ select(0)
+ return select
+}
 function attachScreens(form,shots,onUpdate){
+ const select=pasteTarget(form)
  const file=form.querySelector('#file'),zone=form.querySelector('.drop'),error=form.querySelector('.uploadInfo')
  const list=form.querySelector('.shots'),submit=form.querySelector('.primary')
  submit.disabled=true
@@ -499,7 +514,14 @@ function attachScreens(form,shots,onUpdate){
    remove.type='button'
    remove.textContent='×'
    remove.setAttribute('aria-label','Убрать скриншот '+(i+1))
-   remove.onclick=()=>{if(!busy){shots.splice(i,1);error.textContent='';preview()}}
+   remove.onclick=()=>{
+    if(busy||preparing)return
+    if(i===0){delete shots[0];select(0)}
+    else{shots.splice(i,1);select(1)}
+    error.textContent=''
+    if(onUpdate)delete error.dataset.error
+    preview()
+   }
    box.append(image,remove)
    list.append(box)
   })
@@ -507,18 +529,32 @@ function attachScreens(form,shots,onUpdate){
  }
  async function add(files){
   if(preparing||busy||zone.closest?.('[hidden]'))return
-  if(shots.length+files.length>8){error.textContent='Можно прикрепить до 8 скриншотов.';return}
-  const firstUpload=!shots.length
+  if(!files.length)return
+  const mapFirst=form.pasteIndex===0
+  if(Math.max(0,shots.length-1)+files.length-Number(mapFirst)>7){
+   error.textContent=tr('Можно прикрепить до 8 скриншотов.');return
+  }
+  if(mapFirst&&shots[0]&&!confirm(tr('Заменить карту и поставить флажок заново?')))return
   preparing=true
   onUpdate?.(true)
   if(onUpdate)delete error.dataset.error
   submit.disabled=file.disabled=true
-  error.textContent='Подготовка скриншотов…'
+  error.textContent=tr('Подготовка скриншотов…')
+  let addedMap=false
   try{
-   for(const f of files){shots.push(await prepareShot(f));preview()}
+   for(const f of files){
+    const url=await prepareShot(f)
+    if(mapFirst&&!addedMap){shots[0]=url;addedMap=true}
+    else shots[Math.max(1,shots.length)]=url
+    preview()
+   }
    error.textContent=''
   }catch(e){error.textContent=e.message;if(onUpdate)error.dataset.error='1'}
-  finally{preparing=false;file.disabled=false;submit.disabled=!shots.length;onUpdate?.(false,firstUpload&&shots.length>0&&form.isConnected&&modal.open)}
+  finally{
+   preparing=false;file.disabled=false;submit.disabled=!shots[0]
+   select(shots[0]?1:0)
+   onUpdate?.(false,addedMap&&form.isConnected&&modal.open)
+  }
  }
  file.onchange=()=>{add([...file.files]);file.value=''}
  form.pasteShots=e=>{
@@ -642,6 +678,7 @@ function checkout(order){
  <section class="handover destination" ${order?'hidden':''}>
  <p class="mapRequired">1. Добавьте карту и нажмите на точку доставки. *</p>
  <p class="mapRequired">2. Приложите отдельный снимок точки или склада. *</p>
+ ${pasteChoices('Карта','Место хранения')}
  <label class="drop"><input id="file" type="file" multiple accept="image/png,image/jpeg,image/webp">
  <b>＋ Добавить скриншоты</b><span>Перетащите сюда или вставьте через Ctrl+V</span></label>
  <p class="hint">До 8 файлов по 15 МБ · PNG, JPEG, WebP<br>Доступны вам, исполнителям и управляющим.</p>
@@ -669,7 +706,7 @@ function checkout(order){
  const info=form.querySelector('.uploadInfo'),button=form.querySelector('.primary')
  function update(){
   button.disabled=processing||(!panel.hidden&&(!pin||shots.length<2||shots[0]===shots[1]))
-  if(!processing&&!info.dataset.error)info.textContent=tr(!shots.length?'Добавьте карту':!pin?'Отметьте точку доставки на карте.':shots.length<2||shots[0]===shots[1]?'Нужны карта и отдельный снимок точки или склада.':'')
+  if(!processing&&!info.dataset.error)info.textContent=tr(!shots[0]?'Добавьте карту':!pin?'Отметьте точку доставки на карте.':shots.length<2||shots[0]===shots[1]?'Нужны карта и отдельный снимок точки или склада.':'')
  }
  if(order){
   editContents(form,order,items,methods)
@@ -677,7 +714,7 @@ function checkout(order){
  }
  attachScreens(form,shots,(waiting,openNow)=>{
   processing=waiting
-  if(first!==shots[0]){first=shots[0];pin=null}
+  if(openNow||first!==shots[0]){first=shots[0];pin=null}
   bindPin(panel,pin,waiting,value=>{pin=value;update()},openNow)
   update()
  })
@@ -848,7 +885,8 @@ function editStatus(i,deliver=false){
  <label>Статус<select name="status">${statuses.map((x,j)=>`<option value="${j}" ${j===o.status?'selected':''}>${x}</option>`).join('')}</select></label>
  <section class="handover" hidden>
  <h3>Подтверждение доставки</h3>
- <p>Сначала добавьте карту и нажмите на точку разгрузки. Затем приложите от одного до семи снимков места хранения.</p>
+ <p>Выберите, куда вставить скриншот. Нужны карта с флажком и от одного до семи снимков места хранения.</p>
+ ${pasteChoices('Карта','Место хранения')}
  <label class="drop"><input id="file" type="file" multiple accept="image/png,image/jpeg,image/webp">
  <b>＋ Добавить скриншоты</b><span>Перетащите сюда или вставьте через Ctrl+V</span></label>
  <div class="shots"></div><div class="uploadInfo" role="status"></div>
@@ -875,11 +913,11 @@ function editStatus(i,deliver=false){
   form.elements.owner.required=+status.value>0&&+status.value<5
   submit.textContent=tr(needed?'Сдать заказ':'Сохранить')
   submit.disabled=processing||!!(needed&&(!pin||shots.length<2))
-  if(needed&&!processing&&!info.dataset.error)info.textContent=tr(!shots.length?'Добавьте карту':!pin?'Отметьте точку разгрузки на карте.':shots.length<2?'Добавьте снимок места хранения':'')
+  if(needed&&!processing&&!info.dataset.error)info.textContent=tr(!shots[0]?'Добавьте карту':!pin?'Отметьте точку разгрузки на карте.':shots.length<2?'Добавьте снимок места хранения':'')
  }
  function syncMap(waiting,openNow){
   processing=waiting
-  if(first!==shots[0]){first=shots[0];pin=null}
+  if(openNow||first!==shots[0]){first=shots[0];pin=null}
   bindPin(panel,pin,waiting,value=>{pin=value;update()},openNow)
   update()
  }
@@ -901,14 +939,12 @@ function pasteProof(e,inputs){
  const images=Array.from(e.clipboardData?.files||[]).filter(f=>/^image\/(png|jpeg|webp)$/.test(f.type))
  if(!images.length)return
  e.preventDefault()
- const empty=inputs.filter(input=>!input.files.length)
- const focused=inputs.find(input=>input===e.target)
- if(focused&&empty.includes(focused))empty.unshift(...empty.splice(empty.indexOf(focused),1))
- if(!empty.length&&focused)empty.push(focused)
- if(!empty.length){toast('Для замены выберите поле клавишей Tab и нажмите Ctrl+V.');return}
- for(const input of empty){
+ const selected=inputs[0].form.pasteIndex
+ if(images.length>2){toast(tr('Выберите не более двух снимков.'));return}
+ const targets=[inputs[selected],inputs[1-selected]].slice(0,images.length)
+ if(targets.some(input=>input.files.length)&&!confirm(tr('Заменить выбранный скриншот?')))return
+ for(const input of targets){
   const file=images.shift()
-  if(!file)break
   const transfer=new DataTransfer()
   transfer.items.add(file)
   input.files=transfer.files
@@ -958,17 +994,19 @@ function gate(){
   return
  }
  box.innerHTML+=`<p>Прикрепите два разных скриншота из текущей игры. Их увидят только управляющие. Снимки удаляются после решения или через 7 дней.</p>
- <p class="hint">Print Screen → Ctrl+V · F1 → N</p>
- <form>${['Экран игрока · F1','Защищённая карта · N'].map((name,i)=>`<label class="proof"><b>${i+1}. ${name}</b><input type="file" accept="image/png,image/jpeg,image/webp" required><img hidden alt="${name}"></label>`).join('')}
+ <form>${pasteChoices('Игрок · F1','Карта · N')}${['Экран игрока · F1','Защищённая карта · N'].map((name,i)=>`<label class="proof"><b>${i+1}. ${name}</b><input type="file" accept="image/png,image/jpeg,image/webp" required><img hidden alt="${name}"></label>`).join('')}
  <p>PNG, JPEG или WebP до 15 МБ каждый. Автосжатие до 8 МБ. Скрывайте личные данные, не относящиеся к проверке.</p>
  <button class="primary">Отправить на проверку</button></form>`
  const form=$('.gate form')
+ const select=pasteTarget(form)
  const proofs=[...form.querySelectorAll('input')]
  for(const input of proofs)input.onchange=()=>{
   const img=input.nextElementSibling
   if(img.src)URL.revokeObjectURL(img.src)
   img.hidden=!input.files.length
   if(!img.hidden)img.src=URL.createObjectURL(input.files[0])
+  const empty=proofs.findIndex(field=>!field.files.length)
+  select(empty===-1?proofs.indexOf(input):empty)
  }
  accountForm(form,async()=>{
   const screens=[]
@@ -982,7 +1020,7 @@ function accountForm(form,submit){
   e.preventDefault()
   if(busy)return
   busy=true
-  const button=form.querySelector('button')
+  const button=form.querySelector('button.primary')
   button.disabled=true
   form.querySelector('[role=alert]')?.remove()
   try{
