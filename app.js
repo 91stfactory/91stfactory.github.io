@@ -31,7 +31,25 @@ async function apiFetch(path,options={}){
   throw Error('Нет связи с сервером')
  }
 }
+const packVersion='b54ae1ab5ade6812b369'
+let baseItems,packFailed=false
+async function openPack(key){
+ const file=await fetch('/game-'+packVersion+'.bin',{cache:'force-cache'})
+ if(!file.ok)throw Error('catalog')
+ const bytes=new Uint8Array(await file.arrayBuffer())
+ const aes=await crypto.subtle.importKey('raw',Uint8Array.from(atob(key),c=>c.charCodeAt(0)),'AES-GCM',false,['decrypt'])
+ const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},aes,bytes.slice(12))
+ const decoded=await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
+ baseItems=decoded.items
+ return decoded.book
+}
+function restoreState({changes,itemCount,...rest}){
+ return {...rest,items:Array.from({length:itemCount},(_,i)=>changes[i]??structuredClone(baseItems[i]))}
+}
 async function request(path,body){
+ if(onPages&&path==='auth')body={...body,bootstrap:true,book:true}
+ if(onPages&&!packFailed&&typeof DecompressionStream!=='undefined'&&typeof structuredClone==='function'&&
+    ['auth','sync','order','manage'].includes(path)&&(body?.book||baseItems))body={...body,pack:packVersion}
  const r=await apiFetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
  const result=await r.json().catch(()=>{throw Error('Нет связи с сервером')})
  if(!r.ok){
@@ -44,7 +62,13 @@ async function request(path,body){
   sessionStorage.factorySession=token
  }
  if(path==='logout')delete sessionStorage.factorySession
- return result
+ if(result.packKey){
+  try{result.book=await openPack(result.packKey)}
+  catch{packFailed=true;return request('sync',{book:true})}
+  delete result.packKey
+ }
+ if(result.state?.changes)result.state=restoreState(result.state)
+ return result.changes?restoreState(result):result
 }
 function privateShot(path,label,alt,cls=''){
  const locationAttrs=onPages?'data-shot="'+esc(path)+'"':'href="'+esc(path)+'"'
@@ -168,7 +192,7 @@ function chooseSubgroup(index){
  $('.layout').scrollIntoView({block:'start'})
 }
 
-function matches(x,q){return norm([x.name,x.code,x.category,groupOf(x),tr(x.name),tr(x.category),tr(groupOf(x)),x.code==='SoldierSupplies'?'рубашки рубашек shirts ss':''].join(' ')).includes(norm(q.trim()))}
+function matches(x,q){if(!q.trim())return true;return norm([x.name,x.code,x.category,groupOf(x),tr(x.name),tr(x.category),tr(groupOf(x)),x.code==='SoldierSupplies'?'рубашки рубашек shirts ss':''].join(' ')).includes(norm(q.trim()))}
 function locations(x){
  if(!x.sites.length)return '<span>Нет данных о производстве</span>'
  const sorted=[...x.sites].sort((a,b)=>Number(state.active.includes(b))-Number(state.active.includes(a)))
@@ -583,7 +607,7 @@ function gate(){
   <button class="primary">${signup?'Продолжить':'Войти'}</button></form>
   <div class="switches">${[['login','Вход игрока'],['register','Подать заявку'],['manager','Управляющий']].filter(([m])=>m!==authMode).map(([m,label])=>`<button onclick="authMode='${m}';gate()">${label}</button>`).join('')}</div>`
   return accountForm($('.gate form'),async f=>{
-   await request('auth',{mode:authMode,...Object.fromEntries(f)})
+   return request('auth',{mode:authMode,...Object.fromEntries(f)})
   })
  }
  const waiting=account.status==='pending',blocked=account.status==='revoked'
@@ -619,7 +643,11 @@ function accountForm(form,submit){
   const button=form.querySelector('button')
   button.disabled=true
   form.querySelector('[role=alert]')?.remove()
-  try{await submit(new FormData(form));location.reload()}
+  try{
+   const result=await submit(new FormData(form))
+   if(onPages&&result?.actor){account=undefined;busy=false;await refresh(result)}
+   else location.reload()
+  }
   catch(err){
    const msg=document.createElement('p')
    msg.setAttribute('role','alert')
@@ -689,8 +717,8 @@ function edit(id){
  popup('Предмет',`<label>Название<input required maxlength="60" name="name" value="${esc(x.name)}"></label><label>Категория<input required name="category" maxlength="30" list="cats" value="${esc(x.category)}"></label><datalist id="cats">${categories().slice(2).map(c=>'<option>'+esc(c)+'</option>').join('')}</datalist>${warFields(x)}Места производства<div class="sitePicker">${factoryRows('',x.sites)}</div>`,'Сохранить',f=>save('item',{id,name:f.get('name'),category:f.get('category'),sites:f.getAll('site').map(Number),generation:+f.get('generation'),research:f.get('research'),stock:f.has('stock'),trade:f.has('trade'),buy:f.has('buy')}))
 }
 let syncing=false
-async function refresh(){
- if(busy||syncing||document.hidden)return
+async function refresh(bootstrap){
+ if(!bootstrap&&(busy||syncing||document.hidden))return
  if(onPages&&!sessionStorage.factorySession){
   if(account?.status!=='guest'){account={status:'guest'};gate()}
   return
@@ -698,7 +726,7 @@ async function refresh(){
  syncing=true
  try{
   const prev=state
-  const {actor,state:s,book:recipes,players:list=[]}=await request('sync',{revision:prev?.revision,count:prev?.orders.length,version:prev?.version,book:!book})
+  const {actor,state:s,book:recipes,players:list=[]}=bootstrap||await request('sync',{revision:prev?.revision,count:prev?.orders.length,version:prev?.version,book:!book})
   if(busy||prev!==state)return
   if(account&&(account.id!==actor.id||account.manager!==actor.manager)){location.reload();return}
   const changed=account?.status!==actor.status
@@ -710,7 +738,7 @@ async function refresh(){
   }
   key=!!actor.manager
   if(recipes)book=recipes
-  if(draft||modal.open||document.activeElement.matches('input,textarea,select'))return
+  if(prev&&(draft||modal.open||document.activeElement.matches('input,textarea,select')))return
   const updated=JSON.stringify(list)!==JSON.stringify(players)
   players=list
   if(s){state=s;render()}
