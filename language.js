@@ -1,5 +1,11 @@
 const languages=['ru','en','zh','es','fr','de','pt-PT']
-let locale=languages.includes(localStorage.language)?localStorage.language:'ru'
+function initialLanguage(saved,browser){
+ if(languages.includes(saved))return saved
+ const primary=browser?.languages?.[0]||browser?.language||'en'
+ const base=primary.toLowerCase().split(/[-_]/)[0]
+ return languages.find(code=>code.split('-')[0]===base)||'en'
+}
+let locale=initialLanguage(localStorage.language,globalThis.navigator)
 const phrases=Object.keys(translations).sort((a,b)=>b.length-a.length).map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))
 const phrasePattern=new RegExp('(?<![а-яёА-ЯЁa-zA-Z])(?:'+phrases.join('|')+')(?![а-яёА-ЯЁa-zA-Z])','gu')
 function tr(value){
