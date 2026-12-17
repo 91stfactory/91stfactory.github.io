@@ -1,0 +1,779 @@
+const $=q=>document.querySelector(q),main=$('main'),modal=$('dialog')
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const pages=['Каталог','Заказы','Управление'],statuses=['Новый','В производстве','Готов к отправке','В пути','Доставлен','Отменён']
+const sites=new Set()
+let activeOnly=false,limit=48
+let state,page=0,category='',query='',cart=JSON.parse(localStorage.cart||'{}'),key=false,timer,busy=false
+function toast(msg){
+ $('#toast').textContent=msg
+ clearTimeout(timer)
+ timer=setTimeout(()=>$('#toast').textContent='',4500)
+}
+const onPages=typeof location!=='undefined'&&location.origin==='https://91stfactory.github.io'
+let backend='',resolvedAt=0
+async function apiFetch(path,options={}){
+ if(!onPages)return fetch('/'+path,options)
+ if(!backend||Date.now()-resolvedAt>60000){
+  const cfg=await fetch('/endpoint.json?m='+Math.floor(Date.now()/60000),{cache:'no-store',redirect:'error'})
+  const {url}=await cfg.json()
+  if(!/^https:\/\/[a-z0-9-]+\.app\.lhr\.life$/.test(url))throw Error('Нет связи с сервером')
+  backend=url
+  resolvedAt=Date.now()
+ }
+ const headers={...options.headers}
+ if(sessionStorage.factorySession)headers.Authorization='Bearer '+sessionStorage.factorySession
+ try{
+  const response=await fetch(backend+'/'+path,{...options,headers,credentials:'omit',redirect:'error',signal:AbortSignal.timeout(120000)})
+  if(response.status>=500||response.status===404)resolvedAt=0
+  return response
+ }catch{
+  resolvedAt=0
+  throw Error('Нет связи с сервером')
+ }
+}
+async function request(path,body){
+ const r=await apiFetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
+ const result=await r.json().catch(()=>{throw Error('Нет связи с сервером')})
+ if(!r.ok){
+  if(r.status===401){delete sessionStorage.factorySession;account={status:'guest'};gate()}
+  throw Error(result.error||'Нет связи с сервером')
+ }
+ if(onPages&&path==='auth'){
+  const token=r.headers.get('X-Factory-Session')
+  if(!/^[a-f0-9]{64}$/.test(token))throw Error('Нет связи с сервером')
+  sessionStorage.factorySession=token
+ }
+ if(path==='logout')delete sessionStorage.factorySession
+ return result
+}
+function privateShot(path,label,alt,cls=''){
+ const locationAttrs=onPages?'data-shot="'+esc(path)+'"':'href="'+esc(path)+'"'
+ return `<a target="_blank" rel="noopener" class="${cls}" ${locationAttrs} title="${esc(alt)}">${label}<img loading="lazy" ${onPages?'':'src="'+esc(path)+'"'} alt="${esc(alt)}"></a>`
+}
+if(onPages){
+ const urls=new Map()
+ const visible=new IntersectionObserver(entries=>{
+  for(const entry of entries){
+   if(!entry.isIntersecting)continue
+   const link=entry.target
+   visible.unobserve(link)
+   apiFetch(link.dataset.shot.slice(1)).then(async response=>{
+    if(!response.ok||response.headers.get('content-type')!=='image/jpeg')throw Error()
+    const blob=await response.blob()
+    if(!link.isConnected)return
+    const src=URL.createObjectURL(blob)
+    urls.set(link,src)
+    link.href=src
+    link.querySelector('img').src=src
+   }).catch(()=>{link.title=tr('Нет связи с сервером')})
+  }
+ })
+ new MutationObserver(records=>{
+  for(const [link,url] of urls)if(!link.isConnected){URL.revokeObjectURL(url);urls.delete(link)}
+  for(const record of records){
+   for(const node of record.removedNodes)node.querySelectorAll?.('a[data-shot]').forEach(a=>visible.unobserve(a))
+   for(const node of record.addedNodes)node.querySelectorAll?.('a[data-shot]').forEach(a=>visible.observe(a))
+  }
+ }).observe(main,{childList:true,subtree:true})
+}
+function go(i){page=i;render();scrollTo(0,0)}
+const available=i=>researched(state.items[i])!==false&&state.items[i].sites.some(n=>state.active.includes(n))
+const picture=i=>'<img loading="lazy" alt="" src="/'+(state.items[i]?.icon?'icons/'+state.items[i].icon:18)+'.png">'
+const norm=v=>v.toLowerCase().replaceAll('ё','е')
+const essentials='Первая необходимость'
+const mini=name=>name?`<img class="mini" src="/icons/${esc(name)}.png" alt="">`:''
+const plant=i=>mini(state.factoryIcons?.[i]||'MapIconFactory')
+let subgroup=''
+const groups={
+ 'Первая необходимость':[
+  ['Медицина и рубашки',/^(SoldierSupplies|Bandages|FirstAidKit|BloodPlasma|TraumaKit)/],
+  ['Материалы и топливо',/^(Cloth|MaintenanceSupplies|Diesel|SandbagMaterials)/],
+  ['Защита и инструменты',/^(GasMask|Radio|Shovel|WorkWrench)/]
+ ],
+ 'Стрелковое оружие':[
+  ['Патроны',/Ammo/],['Винтовки',/^(Rifle|Sniper)/],['Штурмовые винтовки',/^Assault/],
+  ['Пистолеты и револьверы',/^(Pistol|Revolver)/],['Пистолеты-пулемёты',/^SMG/],
+  ['Пулемёты',/^MG/],['Дробовики',/^Shotgun/],['Гранаты',/Grenade|GreenAsh/]
+ ],
+ 'Тяжёлое оружие':[
+  ['Миномёты и мины',/^Mortar/],['Боеприпасы',/Ammo/],
+  ['Противотанковые ружья',/^ATRifle/],['Гранатомёты',/RPG|GrenadeLauncher/i],
+  ['Гранаты',/Grenade|StickyBomb/],['Станковое оружие',/^(ISG|MG)/],['Огнемёты',/^Flame/]
+ ],
+ 'Тяжёлые боеприпасы':[
+  ['Авиационные',/^(Aircraft|Bomber|DiveBomber)/],['Морские',/DepthCharge|Torpedo|Water/],
+  ['Зенитные',/^(Light)?AAAmmo/],['Артиллерийские',/Artillery/],
+  ['Ракеты',/Rocket|BattleTankAAAmmo/],['Танковые и противотанковые',/Tank|^AT/],['Зажигательные',/^Flame/]
+ ],
+ 'Снаряжение':[
+  ['Инструменты',/^(Shovel|SledgeHammer|WorkWrench|WaterBucket)/],
+  ['Связь и разведка',/^(Radio|ListeningKit|Binoculars)/],
+  ['Защита',/^GasMask/],['Авиационное снаряжение',/^(AirSiren|Pilot|Paratrooper|Windsock)/],
+  ['Строительство',/Materials$/],['Мины и заряды',/Mine|Explosive|Satchel/],
+  ['Холодное оружие',/Bayonet|Sword|Mace/],['Оснащение',/Tripod|GrenadeAdapter|FlameBackpack/],['Флаги',/^Banner/]
+ ],
+ 'Медицина':[
+  ['Рубашки',/^SoldierSupplies/],['Первая помощь',/^(Bandages|FirstAidKit)/],['Реанимация',/^(BloodPlasma|TraumaKit)/]
+ ],
+ 'Ресурсы':[
+  ['Сырьё',/^(Coal|Metal|Sulfur|Components|FacilityComponents|FacilityCoal)/],
+  ['Топливо и жидкости',/^(Diesel|Petrol|Water|Oil|FacilityOil)/],
+  ['Материалы',/^(Cloth|Wood|GroundMaterials|Concrete|PipeMaterials|MaintenanceSupplies|FacilityMaterials[123]$)/],
+  ['Сборочные материалы',/^FacilityMaterials[4-8]$/],['Сплавы и редкие материалы',/^(AluminumA|CopperA|IronA|FacilityMaterials(9|1[012])$)/],
+  ['Порох',/Explosive/],['Авиадетали',/^AircraftPart/]
+ ],
+ 'Униформа':[
+  ['Медицинская',/Medic/],['Боевая',/^(Armour|Ammo|Grenade)/],['Специалисты',/^(Engineer|Officer|Scout)/],
+  ['Экипажи и десант',/^(Tank|Pilot|Naval|Paratrooper)/],['По погоде',/^(Snow|Rain)/]
+ ],
+ 'Транспорт':[
+  ['Грузовики и автобусы',/Truck|^Bus/],['Прицепы',/^Trailer/],
+  ['Лёгкий транспорт',/^(ScoutVehicle|Motorcycle)/],['Спецтехника',/Crane|Construction|Harvester|Ambulance/],
+  ['Бронеавтомобили',/^ArmoredCar/],['Полугусеничные',/^HalfTrack/i],
+  ['Танкетки и лёгкие танки',/^(Tankette|ScoutTank|LightTank)/],
+  ['Средние танки',/^MediumTank/],['Тяжёлые и особые танки',/^(BattleTank|SuperTank|DestroyerTank|MortarTank)/],
+  ['Полевые орудия',/Field/],['Поезда и вагоны',/Train/],['Авиация',/^Aircraft/],
+  ['Лодки и катера',/Boat|^Barge/i],['Десантные суда',/^Landing/],
+  ['Грузовые суда',/Freighter|LargeShip(Resource|Storage|Liquid)/],['Подлодки',/Submarine/],['Крупные корабли',/^LargeShip/]
+ ],
+ 'Перевозимые сооружения':[
+  ['Контейнеры и поддоны',/Container|MaterialPlatform/],['Строительное оборудование',/ConstructionEquipment|ConcreteMixer/],
+  ['Установки',/^Emplaced/],['Детали укреплений',/^Fort/],['Корабельные детали',/^ShipPart/],['Ракетные детали',/^RocketPart/]
+ ]
+}
+function groupOf(x,parent=x.category){
+ return groups[parent]?.find(([,pattern])=>pattern.test(x.code||''))?.[0]||'Другое'
+}
+function subgroups(parent){
+ if(!parent)return []
+ const counts=new Map()
+ for(const x of state.items){
+  if(x.hidden||!(parent===essentials?x.essential:x.category===parent))continue
+  const key=groupOf(x,parent)
+  counts.set(key,(counts.get(key)||0)+1)
+ }
+ return [...(groups[parent]||[]).map(([name])=>name),'Другое'].filter(name=>counts.has(name)).map(name=>[name,counts.get(name)])
+}
+function sublist(parent){
+ const list=subgroups(parent)
+ if(list.length<2)return ''
+ return '<div class="subgroups">'+[['Все',null],...list].map(([name,count],i)=>
+  `<button aria-pressed="${subgroup===(i?name:'')}" onclick="chooseSubgroup(${i})"><span>${esc(name)}</span>${i?'<small>'+count+'</small>':''}</button>`
+ ).join('')+'</div>'
+}
+function chooseSubgroup(index){
+ subgroup=subgroups(category)[index-1]?.[0]||''
+ limit=48
+ grid()
+ $('.layout').scrollIntoView({block:'start'})
+}
+
+function matches(x,q){return norm([x.name,x.code,x.category,groupOf(x),tr(x.name),tr(x.category),tr(groupOf(x)),x.code==='SoldierSupplies'?'рубашки рубашек shirts ss':''].join(' ')).includes(norm(q.trim()))}
+function locations(x){
+ if(!x.sites.length)return '<span>Нет данных о производстве</span>'
+ const sorted=[...x.sites].sort((a,b)=>Number(state.active.includes(b))-Number(state.active.includes(a)))
+ return '<div class="locations">'+sorted.map(n=>{
+  const active=state.active.includes(n)
+  return `<span class="${active?'yes':'no'} ${sites.has(n)?'matched':''}" title="${active?'Доступно':'Нет производства'}">${plant(n)}${esc(state.factories[n])}</span>`
+ }).join('')+'</div>'
+}
+let book,resources=new Map(),choices=JSON.parse(localStorage.methods||'{}')
+const amount=n=>n.toLocaleString(locale,{maximumFractionDigits:4})
+const unit=c=>book?.liquids[c]?' л':' шт.'
+const methodsFor=i=>book?.recipes[state.items[i].code]||[]
+function methodIndex(i,saved=choices){
+ const list=methodsFor(i)
+ if(list[saved[i]])return saved[i]
+ if(saved===choices&&recipeFilter(filters)){
+  const preferred=list.findIndex(r=>matchRecipe(state.items[i],r,selectedFilters()))
+  if(preferred>=0)return preferred
+ }
+ const siteId=r=>state.factories.indexOf(book.plants[r.site])
+ const preferred=list.findIndex(r=>sites.has(siteId(r))&&(!activeOnly||state.active.includes(siteId(r))))
+ if(preferred>=0)return preferred
+ return Math.max(0,list.findIndex(r=>state.active.includes(siteId(r))))
+}
+function calculate(code,n,r){
+ const batches=Math.ceil(n*(book.liquids[code]||1)/r.batch)
+ const multiply=obj=>Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,v*batches]))
+ return {batches,inputs:multiply(r.inputs),output:batches*r.batch,rare:batches*r.rare,also:multiply(r.also)}
+}
+function ingredients(inputs,compact=false){
+ return Object.entries(inputs).map(([code,n])=>{
+  const x=resources.get(code)
+  const name=esc(x?.name||code)
+  return `<span class="material" title="${name}">${mini(x?.icon)}${compact?'':'<span>'+name+'</span>'}<b>${amount(n)}${book.liquids[code]?' л':''}</b></span>`
+ }).join('')
+}
+function crateSize(r){return r?.crate?r.batch/r.crate:1}
+function chosenRecipe(i){return methodsFor(i)[methodIndex(i)]}
+function packLabel(r,n){
+ if(!r?.crate||(n!=null&&n%crateSize(r)!==0))return ''
+ const size=crateSize(r)
+ return '<span class="pack">'+(n||size)/size+' ящ. × '+size+' шт.</span>'
+}
+function normalizePack(i){
+ const size=crateSize(chosenRecipe(i))
+ if(!cart[i]||cart[i]%size===0)return
+ cart[i]=Math.min(Math.floor(9999/size),Math.ceil(cart[i]/size))*size
+ toast('Округлено до целого ящика')
+}
+function recipeButton(i){
+ const r=methodsFor(i)[methodIndex(i)]
+ if(!r)return '<p class="hint">Рецепт не указан</p>'
+ const code=state.items[i].code
+ const cost=calculate(code,cart[i]||1,r)
+ return `<button class="cost" onclick="showRecipe(${i})">${packLabel(r,cart[i])}<span class="costTitle">Ресурсы на ${amount(cost.output)}${unit(code)} <b>›</b></span>
+ <span class="materials">${ingredients(cost.inputs,true)||'Добыча без сырья'}</span>
+ ${book.liquids[code]?'<span>1 канистра · '+book.liquids[code]+' л</span>':''}</button>`
+}
+function rareInfo(value){
+ if(!value)return ''
+ return `<div class="rare">Если изготовить все компоненты${ingredients({RareMetal:value})}<p>Это эквивалент по всей цепочке. Он уже входит в стоимость компонентов.</p></div>`
+}
+function methodName(r){
+ return esc(book.plants[r.site])+(r.site==='BPMassProduction'?' · базовая норма без скидки':'')
+}
+function showRecipe(i){
+ const x=state.items[i],list=methodsFor(i),current=methodIndex(i)
+ modal.innerHTML=`<button class="close" aria-label="Закрыть" onclick="modal.close()">×</button><h2>${picture(i)}${esc(x.name)}</h2>
+ <p>Расчёт на ${cart[i]||crateSize(list[current])} ${book.liquids[x.code]?'кан.':'шт.'} · полными партиями</p>
+ ${list.map((r,j)=>{
+  const cost=calculate(x.code,cart[i]||crateSize(list[current]),r)
+  const site=state.factories.indexOf(book.plants[r.site])
+  return `<section class="recipe ${current===j?'chosen':''}"><strong>${plant(site)} ${methodName(r)}</strong>
+  <p>${cost.batches} × ${amount(r.batch)}${unit(x.code)} → ${amount(cost.output)}${unit(x.code)}${r.crate?' · ящиков: '+r.crate*cost.batches:''}</p>
+  ${ingredients(cost.inputs)||'<p>Добыча без расхода сырья</p>'}
+  ${Object.keys(cost.also).length?'<p>Попутно производится</p>'+ingredients(cost.also):''}
+  ${rareInfo(cost.rare)}
+  ${list.length>1?`<button onclick="useMethod(${i},${j})">${j===current?'Выбрано':'Выбрать для расчёта'}</button>`:''}</section>`
+ }).join('')}
+ <p class="hint">Без затрат на электричество и доставку. Для массового производства показана базовая стоимость без скидок и ограничений на размер очереди.</p>`
+ modal.showModal()
+}
+function useMethod(i,j){
+ choices[i]=j
+ normalizePack(i)
+ localStorage.cart=JSON.stringify(cart)
+ localStorage.methods=JSON.stringify(choices)
+ modal.close()
+ grid();basket()
+}
+function orderMethods(c){
+ return Object.fromEntries(Object.keys(c).filter(i=>methodsFor(i).length).map(i=>[i,methodIndex(i)]))
+}
+function summaryCost(c,saved,price=quote(state,book,c,saved)){
+ const total={}
+ let rare=0
+ const rows=Object.entries(c).map(([i,n])=>{
+  const x=state.items[i],r=methodsFor(i)[methodIndex(i,saved)]
+  if(!r)return '<p>'+esc(x.name)+' · рецепт не указан</p>'
+  const cost=calculate(x.code,n,r)
+  for(const [code,v] of Object.entries(cost.inputs))total[code]=(total[code]||0)+v
+  rare+=cost.rare
+  return `<section class="recipe"><strong>${esc(x.name)} × ${n}</strong>${packLabel(methodsFor(i)[saved[i]],n)}<p>${methodName(r)} · ${cost.batches} × ${amount(r.batch)}${unit(x.code)}</p>${ingredients(cost.inputs)||'Добыча без сырья'}</section>`
+ }).join('')
+ return `<h2>Ресурсы на заказ</h2>${ingredients(total)}${rareInfo(rare)}${bill(price)}<p class="hint">Прямые затраты на полные партии. Без скидок, электричества и зачёта побочной продукции.</p>${rows}`
+}
+function showCosts(index){
+ const order=state.orders[index]
+ modal.innerHTML='<button class="close" aria-label="Закрыть" onclick="modal.close()">×</button>'+summaryCost(order?.cart||cart,order?order.methods||{}:orderMethods(cart),order?order.pricing||null:undefined)
+ modal.showModal()
+}
+
+function render(){
+ draft=null;loadLists()
+ resources=new Map(state.items.map(x=>[x.code,x]))
+ const rocket=state.items.find(x=>x.code==='BattleTankAAAmmo')
+ if(rocket?.category==='Транспорт')rocket.category='Тяжёлые боеприпасы'
+ for(const i of Object.keys(cart))if(!state.items[i]||state.items[i].hidden)delete cart[i]
+ for(const i of Object.keys(cart))normalizePack(i)
+ localStorage.cart=JSON.stringify(cart)
+ $('nav').innerHTML=pages.slice(0,key?3:2).map((n,i)=>`<button class="${i===page?'on':''}" onclick="go(${i})">${n}</button>`).join('')+exitButton()
+ const title=['Каталог снабжения','Очередь заказов','Управление заводами'][page]
+ main.innerHTML=`${page?'<h1>'+title+'</h1>':''}<div id="body"></div>`
+ if(page===1)return orders()
+ if(page===2)return manage()
+ $('#body').innerHTML=`${factoryPanel()}<div class="layout">
+ <ul id="categoryList" aria-label="Категории"></ul>
+ <div class="products">
+ <div class="tools"><input type="search" aria-label="Поиск" placeholder="Поиск предметов…" value="${esc(query)}" oninput="query=this.value;limit=48;grid()"><button id="factoryButton" aria-controls="factoryPanel" aria-expanded="false" onclick="togglePanel()"></button></div>
+ <div id="selectedSites"></div>
+ <div class="results"><h1><span id="current"></span> <em id="count"></em></h1><div class="views" role="group" aria-label="Вид каталога"><button id="listView" onclick="catalogView('list')">☰ Список</button><button id="tileView" onclick="catalogView('tiles')">▦ Витрина</button><button id="arsenalView" onclick="catalogView('arsenal')">⇄ Арсенал</button></div><button id="reset"  onclick="resetFilters()">Сбросить</button></div>
+ <div id="subcategories"></div><div class="stockPane"><div id="grid"></div><button id="more" onclick="limit+=48;grid()">Показать ещё</button></div><section id="inspection" hidden></section></div><aside id="basket"></aside></div>`
+ grid();basket()
+}
+function categories(){
+ const list=new Set(state.items.filter(x=>!x.hidden).map(x=>x.category))
+ const ordered=Object.keys(state.filters||{}).filter(c=>list.delete(c))
+ return ['',essentials,...ordered,...list]
+}
+function chooseCategory(index){
+ category=categories()[index];subgroup=''
+ limit=48
+ grid()
+ $('.layout').scrollIntoView({block:'start'})
+}
+function resetFilters(){filters={};sites.clear();activeOnly=false;category=subgroup=query='';limit=48;render()}
+let inspected=null,draggedItem=null
+function catalogView(mode){
+ localStorage[storageKey('view')]=mode
+ grid()
+}
+function grid(){
+ const mode=localStorage[storageKey('view')]||'list'
+ const arsenal=mode==='arsenal'
+ $('.layout').className=arsenal?'layout arsenal':mode==='tiles'?'layout tiles':'layout'
+ $('#grid').className=mode==='tiles'?'':mode
+ for(const name of ['list','tiles','arsenal']){
+  $('#'+(name==='tiles'?'tile':name)+'View').setAttribute('aria-pressed',String(mode===name))
+ }
+ $('#inspection').hidden=!arsenal
+ const target=$('aside')
+ target.ondragover=arsenal?e=>{if(draggedItem!==null)e.preventDefault()}:null
+ target.ondrop=arsenal?e=>{
+  if(draggedItem===null)return
+  e.preventDefault()
+  takeItem(draggedItem)
+  endDrag()
+ }:null
+ if(!categories().includes(category))category=''
+ if(subgroup&&!subgroups(category).some(([name])=>name===subgroup))subgroup=''
+ const counts=new Map()
+ for(const x of state.items){
+  if(x.hidden)continue
+  for(const key of ['',x.category,...(x.essential?[essentials]:[])])counts.set(key,(counts.get(key)||0)+1)
+ }
+ $('#categoryList').innerHTML=categories().map((c,i)=>`<li><button aria-pressed="${category===c}" onclick="chooseCategory(${i})">${mini(state.filters?.[c||'Все предметы'])}<span>${esc(c||'Все предметы')}</span><small>${counts.get(c)||0}</small></button></li>`).join('')
+ const subs=$('#subcategories')
+ subs.innerHTML=sublist(category)
+ $('#current').textContent=subgroup||category||'Все предметы'
+ $('#reset').hidden=!(category||sites.size||activeOnly||query)
+ showSites()
+ const ids=filterIds(selectedFilters())
+ $('#more').hidden=ids.length<=limit
+ $('#count').textContent=ids.length
+ if(arsenal){
+  const shown=ids.slice(0,limit)
+  $('#grid').innerHTML=shown.map(arsenalRow).join('')||'<p>Ничего не найдено</p>'
+  inspectItem(shown.includes(inspected)?inspected:shown[0]??null)
+  return
+ }
+ if(mode==='tiles'){
+  const grouped=new Map()
+  for(const id of ids){
+   const x=state.items[id],group=category?groupOf(x,category):x.category
+   if(!grouped.has(group))grouped.set(group,[])
+   grouped.get(group).push(id)
+  }
+  const order=category?subgroups(category).map(([name])=>name):categories()
+  const sections=[...grouped].sort(([a],[b])=>order.indexOf(a)-order.indexOf(b))
+  const perSection=Math.max(4,Math.ceil(limit/Math.max(1,sections.length)))
+  $('#more').hidden=!sections.some(([,rows])=>rows.length>perSection)
+  $('#grid').innerHTML=sections.map(([name,rows])=>{
+   const index=order.indexOf(name)
+   const heading=category&&index>=0&&!subgroup
+    ?`<button onclick="chooseSubgroup(${index+1})">${esc(name)} ›</button>`
+    :index>0&&!category
+    ?`<button onclick="chooseCategory(${index})">${mini(state.filters?.[name])}${esc(name)} ›</button>`
+    :esc(name||category)
+   return `<h2 class="tileHeading">${heading}<em>${rows.length}</em></h2>`+rows.slice(0,perSection).map(itemCard).join('')
+  }).join('')||'<p>Ничего не найдено</p>'
+  return
+ }
+ $('#grid').innerHTML=ids.slice(0,limit).map(itemCard).join('')||'<p>Ничего не найдено</p>'
+}
+function itemCard(i){
+ const x=state.items[i],ok=available(i)
+ return `<article class="${ok?'':'off'} ${cart[i]?'selected':''}"><div class="art">${picture(i)}<button class="star" aria-label="Избранное" aria-pressed="${favorites.includes(i)}" onclick="favorite(${i})">${favorites.includes(i)?'★':'☆'}</button></div><div class="itemName"><b>${esc(x.name)}</b>${itemFlags(x)}</div>${locations(x)}${recipeButton(i)}${cart[i]?step(i):`<button class="add" onclick="change(${i},1)">${chosenRecipe(i)?.crate?'＋ 1 ящ.':'＋ Добавить'}</button>`}</article>`
+}
+function step(i){const r=chosenRecipe(i),size=crateSize(r);return `<div class="step"><button aria-label="Уменьшить" onclick="change(${i},-1)">−</button><input type="number" aria-label="Количество${r?.crate?' · ящ.':''}" min="0" max="${Math.floor(9999/size)}" value="${cart[i]/size}" onchange="change(${i},0,+this.value)"><button aria-label="Увеличить" onclick="change(${i},1)">+</button></div>`}
+function change(i,d,v){
+ if(!cart[i]&&methodsFor(i).length)choices[i]=methodIndex(i)
+ const size=crateSize(chosenRecipe(i))
+ const packs=v??((cart[i]||0)/size+d)
+ cart[i]=size*Math.max(0,Math.min(Math.floor(9999/size),Math.floor(packs)))
+ if(!cart[i]){delete cart[i];delete choices[i]}
+ localStorage.methods=JSON.stringify(choices)
+ localStorage.cart=JSON.stringify(cart)
+ if($('#grid').className==='arsenal'){
+  const counter=$('#owned'+i)
+  if(counter)counter.textContent=ownedLabel(i)
+  inspectItem(inspected)
+ }else grid()
+ basket()
+}
+function basket(){
+ const ids=Object.keys(cart)
+ $('aside').innerHTML=`${ids.length?'<button class="jump" onclick="document.querySelector(\'aside\').scrollIntoView()">К заказу ↓</button>':''}<h2>Ваш заказ <em>${ids.length}</em></h2>${ids.length?ids.map(i=>`<div class="line">${picture(i)}<div>${esc(state.items[i].name)}${packLabel(chosenRecipe(i),cart[i])}${step(i)}</div><button aria-label="Удалить" onclick="change(${i},0,0)">×</button></div>`).join(''):`<center>${picture(-1)}<p>Добавьте предметы из каталога</p></center>`}
+ <p>${ids.length?'Всего единиц · '+Object.values(cart).reduce((a,b)=>a+b):''}</p>${ids.length?bill(quote(state,book,cart,orderMethods(cart))):''}${ids.length?'<button class="estimate" onclick="showCosts()">Ресурсы на заказ</button>':''}<button class="primary" ${ids.length?'':'disabled'} onclick="checkout()">Оформить заказ</button>
+ <footer>Серые предметы тоже можно заказать.</footer>`
+}
+function popup(title,html,action,submit){
+ modal.innerHTML=`<form><button type="button" class="close" onclick="if(!busy)modal.close()">×</button><h2>${title}</h2>${html}<button class="primary">${action}</button></form>`
+ modal.oncancel=e=>{if(busy)e.preventDefault()}
+ modal.showModal()
+ bind($('dialog form'),submit)
+}
+function bind(form,submit){
+ form.onsubmit=async e=>{
+ e.preventDefault()
+ if(busy)return
+ busy=true
+ try{await submit(new FormData(form));modal.close();render()}
+ catch(err){const p=document.createElement('p');p.textContent=err.message;form.append(p)}
+ finally{busy=false}
+ }
+}
+async function prepareShot(file){
+ if(!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('Выберите PNG, JPEG или WebP.')
+ if(file.size>15*1024*1024)throw Error('Размер файла превышает 15 МБ.')
+ const image=await createImageBitmap(file).catch(()=>{throw Error('Не удалось открыть скриншот.')})
+ const canvas=document.createElement('canvas')
+ const scale=Math.min(1,2560/Math.max(image.width,image.height))
+ canvas.width=Math.max(1,Math.round(image.width*scale))
+ canvas.height=Math.max(1,Math.round(image.height*scale))
+ const ctx=canvas.getContext('2d',{alpha:false})
+ ctx.drawImage(image,0,0,canvas.width,canvas.height)
+ image.close()
+ for(const quality of [.91,.78,.62]){
+  const encoded=canvas.toDataURL('image/jpeg',quality)
+  if(encoded.startsWith('data:image/jpeg;base64,')&&encoded.length<=4194304+23)return encoded
+ }
+ throw Error('Слишком большое изображение. Уменьшите разрешение.')
+}
+function attachScreens(form,shots){
+ const file=form.querySelector('#file'),zone=form.querySelector('.drop'),error=form.querySelector('.uploadInfo')
+ const list=form.querySelector('.shots'),submit=form.querySelector('.primary')
+ submit.disabled=true
+ let preparing=false
+ function preview(){
+  submit.disabled=preparing||!shots.length
+  list.replaceChildren()
+  shots.forEach((url,i)=>{
+   const box=document.createElement('div'),image=document.createElement('img'),remove=document.createElement('button')
+   if(!i)box.className='deliveryMap'
+   image.src=url
+   image.alt='Скриншот '+(i+1)
+   remove.type='button'
+   remove.textContent='×'
+   remove.setAttribute('aria-label','Убрать скриншот '+(i+1))
+   remove.onclick=()=>{if(!busy){shots.splice(i,1);error.textContent='';preview()}}
+   box.append(image,remove)
+   list.append(box)
+  })
+ }
+ async function add(files){
+  if(preparing||busy)return
+  if(shots.length+files.length>4){error.textContent='К заказу можно прикрепить до 4 скриншотов.';return}
+  preparing=true
+  submit.disabled=file.disabled=true
+  error.textContent='Подготовка скриншотов…'
+  try{
+   for(const f of files){shots.push(await prepareShot(f));preview()}
+   error.textContent=''
+  }catch(e){error.textContent=e.message}
+  finally{preparing=false;file.disabled=false;submit.disabled=!shots.length}
+ }
+ file.onchange=()=>{add([...file.files]);file.value=''}
+ form.onpaste=e=>{
+  if(e.clipboardData.files.length){e.preventDefault();add([...e.clipboardData.files])}
+ }
+ form.ondragover=e=>{e.preventDefault();zone.classList.add('over')}
+ form.ondragleave=()=>zone.classList.remove('over')
+ form.ondrop=e=>{e.preventDefault();zone.classList.remove('over');add([...e.dataTransfer.files])}
+}
+function checkout(){
+ const shots=[],methods=orderMethods(cart),pricing=quote(state,book,cart,methods)
+ popup('Доставка на фронт',`<div class="summary">${lines(cart)}</div>${bill(pricing)}
+ ${Object.keys(cart).some(i=>!available(i))?'<p>Для части заказа нет завода или технологии. Возможна задержка.</p>':''}
+ <label>Игровой ник<input required name="nick" maxlength="40" value="${esc(key?localStorage.nick||'':account.nick)}" ${key?'':'readonly'}></label>
+ <label>Куда доставить<input required name="to" maxlength="100" placeholder="Регион, база, квадрат"></label>
+ <label>Комментарий<textarea name="note" maxlength="300"></textarea></label>
+ <p class="mapRequired">Прикрепите скриншот карты с отмеченной точкой доставки. *</p>
+ <label class="drop"><input id="file" type="file" multiple accept="image/png,image/jpeg,image/webp">
+ <b>＋ Добавить скриншоты</b><span>Перетащите сюда или вставьте через Ctrl+V</span></label>
+ <p class="hint">Первое изображение — карта доставки. До 4 файлов по 15 МБ · PNG, JPEG, WebP<br>Видны всем в очереди заказов.</p>
+ <div class="shots"></div><div class="uploadInfo" role="status"></div>`,'Заказать',async f=>{
+ const button=$('dialog .primary')
+ if(!shots.length)throw Error('Прикрепите скриншот карты с отмеченной точкой доставки.')
+ if(button.disabled)throw Error('Дождитесь подготовки изображений.')
+ button.disabled=true
+ button.textContent='Отправка…'
+ try{state=await request('order',{...Object.fromEntries(f),cart,methods,pricing,screens:shots.map(url=>url.split(',')[1])})}
+ finally{button.disabled=false;button.textContent='Заказать'}
+ localStorage.nick=f.get('nick');cart={};choices={};delete localStorage.methods;delete localStorage.cart;page=1;toast('Заказ №'+state.orders[0].id+' принят');scrollTo(0,0)
+ })
+ attachScreens($('dialog form'),shots)
+}
+function lines(c,methods=orderMethods(c)){
+ return Object.entries(c).map(([i,v])=>`<div class="orderItem">${picture(i)}<span>${esc(state.items[i].name)}${packLabel(methodsFor(i)[methods?.[i]],v)}</span><b>× ${v}</b></div>`).join('')
+}
+function gallery(o){
+ if(!o.screens?.length)return ''
+ return '<div class="shots">'+o.screens.map((url,i)=>privateShot(url,'','Открыть скриншот '+(i+1),o.deliveryMap&&!i?'deliveryMap':'')).join('')+'</div>'
+}
+
+let queueTab=0
+const openOrders=new Set()
+function queueRow(o,i){
+ const items=Object.entries(o.cart)
+ const preview=items.slice(0,2).map(([id,n])=>
+  `<span class="cargo">${picture(id)}<span>${esc(state.items[id].name)}</span><b>× ${n}</b></span>`).join('')
+ const date=new Date(o.time)
+ return `<section class="queueRow">
+  <details ${openOrders.has(o.id)?'open':''} ontoggle="if(this.isConnected)openOrders[this.open?'add':'delete'](${o.id})">
+   <summary class="queueGrid">
+    <span class="ticket">№ ${o.id}<time title="${date.toLocaleString(locale)}">${date.toLocaleDateString(locale,{day:'2-digit',month:'2-digit'})} · ${date.toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit',hour12:false})}</time></span>
+    <span class="route"><b translate="no">${esc(o.nick)}</b><span translate="no">→ ${esc(o.to)}</span></span>
+    <span class="cargoList">${preview}${items.length>2?'<b>+'+(items.length-2)+'</b>':''}</span>
+    <span class="badge phase${o.status}">${statuses[o.status]}</span>
+    <span class="assignee">${o.owner?`<span translate="no">${esc(o.owner)}</span>`:'Не назначен'}</span>
+   </summary>
+   <div class="queueDetail">
+    <div><small>Предметы</small>${lines(o.cart,o.methods||{})}</div>
+    <div><small>Куда доставить</small><p translate="no">${esc(o.to)}</p>${o.note?`<small>Комментарий</small><p translate="no">${esc(o.note)}</p>`:''}${gallery(o)}</div>
+    <div>${bill(o.pricing)}<button class="estimate" onclick="showCosts(${i})">Ресурсы на заказ</button></div>
+   </div>
+  </details>
+  ${key?`<button class="queueEdit" onclick="editStatus(${i})">Изменить</button>`:''}
+ </section>`
+}
+function orders(){
+ const tabs=['Все','Активные','Доставленные','Отменённые']
+ const rows=state.orders.map((o,i)=>({o,i,tab:o.status<4?1:o.status-2}))
+ const shown=rows.filter(row=>!queueTab||row.tab===queueTab)
+ const filters=tabs.map((label,j)=>`<button aria-pressed="${queueTab===j}" onclick="queueTab=${j};orders()">${label} <b>${j?rows.filter(row=>row.tab===j).length:rows.length}</b></button>`).join('')
+ $('#body').innerHTML=`<div class="queueTabs">${filters}</div>
+ <div class="queueTable ${key?'canEdit':''}">
+ ${shown.length?`<div class="queueGrid queueHead"><span>Заказ</span><span>Заказчик</span><span>Предметы</span><span>Статус</span><span>Ответственный</span></div>
+ ${shown.map(({o,i})=>queueRow(o,i)).join('')}`:'<p class="queueEmpty">Заказов пока нет</p>'}
+ </div>`
+}
+async function save(action,data={}){
+ state=await request('manage',{action,revision:state.revision,...data})
+}
+function editStatus(i){
+ const o=state.orders[i]
+ popup('Заказ №'+o.id,`<label>Ответственный<input name="owner" maxlength="40" value="${esc(o.owner)}"></label><select name="status">${statuses.map((x,j)=>`<option value="${j}" ${j===o.status?'selected':''}>${x}</option>`).join('')}</select>`,'Сохранить',f=>save('status',{id:o.id,owner:f.get('owner'),status:+f.get('status')}))
+}
+let account,adminTab='access',players=[],factoryQuery='',itemQuery='',authMode='login'
+const alphabet=(a,b)=>tr(a).localeCompare(tr(b),locale,{numeric:true,sensitivity:'base'})
+async function signOut(){
+ try{await request('logout',{});location.reload()}catch(err){toast(err.message)}
+}
+function exitButton(){
+ return `<button class="exit" onclick="signOut()" title="${esc(account.nick)}">Выйти</button>`
+}
+function gate(){
+ state=undefined
+ key=false
+ players=[]
+ if(modal.open)modal.close()
+ const guest=account.status==='guest'
+ $('nav').innerHTML=guest?'':exitButton()
+ main.innerHTML='<div class="gate panel"></div>'
+ const box=$('.gate')
+ if(guest){
+  const manager=authMode==='manager',signup=authMode==='register'
+  box.innerHTML=`<small>91st Bohemian Infantry Regiment · Foxhole</small><h1>${manager?'Вход управляющего':signup?'Заявка на доступ':'Вход на сайт клана'}</h1>
+  <p>${manager?'Используйте ключ управляющего.':signup?'Создайте аккаунт, затем приложите скриншоты F1 и защищённой карты (N).':'Войдите с игровым ником или подайте заявку на доступ.'}</p>
+  <form>${manager?'<label>Ключ управляющего<input type="password" name="key" autocomplete="current-password" required></label>':`<label>Игровой ник<input name="nick" autocomplete="username" maxlength="40" required></label>
+  <label>Пароль<input type="password" name="password" required minlength="8" maxlength="128" placeholder="Минимум 8 символов" autocomplete="${signup?'new-password':'current-password'}"></label>`}
+  <button class="primary">${signup?'Продолжить':'Войти'}</button></form>
+  <div class="switches">${[['login','Вход игрока'],['register','Подать заявку'],['manager','Управляющий']].filter(([m])=>m!==authMode).map(([m,label])=>`<button onclick="authMode='${m}';gate()">${label}</button>`).join('')}</div>`
+  return accountForm($('.gate form'),async f=>{
+   await request('auth',{mode:authMode,...Object.fromEntries(f)})
+  })
+ }
+ const waiting=account.status==='pending',blocked=account.status==='revoked'
+ box.innerHTML=`<small translate="no">${esc(account.nick)}</small><h1>${waiting?'Заявка на проверке':blocked?'Доступ отозван':account.status==='rejected'?'Заявка отклонена':account.status==='expired'?'Срок заявки истёк':'Подтверждение игрока'}</h1>`
+ if(waiting||blocked){
+  box.innerHTML+=`<p>${waiting?'Управляющий проверит оба снимка. Страница обновится автоматически.':'Свяжитесь с управляющим клана.'}</p>`
+  return
+ }
+ box.innerHTML+=`<p>Прикрепите два разных скриншота из текущей игры. Их увидят только управляющие. Снимки удаляются после решения или через 7 дней.</p>
+ <form>${['Экран игрока · F1','Защищённая карта · N'].map((name,i)=>`<label class="proof"><b>${i+1}. ${name}</b><input type="file" accept="image/png,image/jpeg,image/webp" required><img hidden alt="${name}"></label>`).join('')}
+ <p>PNG, JPEG или WebP до 15 МБ каждый. Скрывайте личные данные, не относящиеся к проверке.</p>
+ <button class="primary">Отправить на проверку</button></form>`
+ const form=$('.gate form')
+ const proofs=[...form.querySelectorAll('input')]
+ for(const input of proofs)input.onchange=()=>{
+  const img=input.nextElementSibling
+  if(img.src)URL.revokeObjectURL(img.src)
+  img.hidden=!input.files.length
+  if(!img.hidden)img.src=URL.createObjectURL(input.files[0])
+ }
+ accountForm(form,async()=>{
+  const screens=[]
+  for(const input of proofs)screens.push((await prepareShot(input.files[0])).split(',')[1])
+  await request('apply',{screens})
+  for(const input of proofs)URL.revokeObjectURL(input.nextElementSibling.src)
+ })
+}
+function accountForm(form,submit){
+ form.onsubmit=async e=>{
+  e.preventDefault()
+  if(busy)return
+  busy=true
+  const button=form.querySelector('button')
+  button.disabled=true
+  form.querySelector('[role=alert]')?.remove()
+  try{await submit(new FormData(form));location.reload()}
+  catch(err){
+   const msg=document.createElement('p')
+   msg.setAttribute('role','alert')
+   msg.textContent=err.message
+   form.append(msg)
+  }finally{busy=false;button.disabled=false}
+ }
+}
+function factoryGroup(name){
+ if(/сборщик|скважина|насос|морская платформа/i.test(name))return 'Добыча'
+ if(/электростанция|генератор/i.test(name))return 'Энергетика'
+ if(/сборочная станция|док|гараж|верфь|ангар|самолёт/i.test(name))return 'Техника и транспорт'
+ if(/переработ|металлург|угольный|материалов|бетономешалка/i.test(name))return 'Материалы и переработка'
+ if(/фабрика|боеприпасов|пехотных/i.test(name))return 'Снабжение и вооружение'
+ return 'Строительство и инфраструктура'
+}
+function grouped(rows,draw){
+ const map=new Map()
+ for(const row of rows){
+  if(!map.has(row.group))map.set(row.group,[])
+  map.get(row.group).push(row)
+ }
+ return [...map.keys()].sort(alphabet).map(name=>{
+  const list=map.get(name).sort((a,b)=>alphabet(a.name,b.name))
+  return `<section class="adminGroup"><h3>${esc(name)} <em>${list.length}</em></h3><div class="plants">${list.map(draw).join('')}</div></section>`
+ }).join('')||'<p>Ничего не найдено</p>'
+}
+function factoryRows(q,selected){
+ const rows=state.factories.map((name,i)=>({name,i,group:factoryGroup(name)}))
+ return grouped(rows.filter(r=>norm([r.name,r.group,tr(r.name),tr(r.group)].join(' ')).includes(norm(q.trim()))),({name,i})=>
+  `<label><input type="checkbox" ${selected?'name="site" value="'+i+'"':'onchange="toggleSite('+i+')"'} ${(selected||state.active).includes(i)?'checked':''}>${plant(i)} ${esc(name)}</label>`)
+}
+function adminRows(){
+ const factory=adminTab==='factories'
+ $('#adminRows').innerHTML=factory?factoryRows(factoryQuery):grouped(state.items.map((x,i)=>({...x,i,group:x.category})).filter(x=>!x.hidden&&matches(x,itemQuery)),
+ ({name,i})=>`<button onclick="edit(${i})">${picture(i)}<span>${esc(name)}${itemFlags(state.items[i])}</span></button>`)
+}
+function manage(){
+ const pending=players.filter(x=>x.status==='pending')
+ $('#body').innerHTML=`<div class="adminTabs">${[['factories','Предприятия'],['items','Предметы'],['pricing','Наценка'],['access','Доступ · '+pending.length]].map(([id,name])=>`<button aria-pressed="${adminTab===id}" onclick="adminTab='${id}';manage()">${name}</button>`).join('')}</div><div class="panel" id="admin"></div>`
+ if(adminTab==='pricing')return pricingForm()
+ if(adminTab==='access'){
+  const approved=players.filter(x=>x.status==='approved').sort((a,b)=>alphabet(a.nick,b.nick))
+  $('#admin').innerHTML=`<h2>Заявки на проверку</h2>${pending.map(x=>`<div class="review">
+   <h3><span translate="no">${esc(x.nick)}</span> · ${new Date(x.submitted).toLocaleString('ru')}</h3>
+   <div class="proofs">${['f1','map'].map((kind,i)=>privateShot('/proof/'+x.id+'/'+kind,i?'Карта · N':'Игрок · F1','Открыть скриншот')).join('')}</div>
+   <button onclick="decide(${x.id},'approved')">Одобрить</button><button onclick="decide(${x.id},'rejected')">Отклонить</button></div>`).join('')||'<p>Новых заявок нет.</p>'}
+   <h3>Участники · ${approved.length}</h3>${approved.map(x=>`<div class="member"><span translate="no">${esc(x.nick)}</span><button onclick="decide(${x.id},'revoked')">Отозвать доступ</button></div>`).join('')}`
+  return
+ }
+ const factory=adminTab==='factories'
+ $('#admin').innerHTML=`${factory?"":stagePicker()}<div class="adminTools"><input type="search" value="${esc(factory?factoryQuery:itemQuery)}" placeholder="${factory?'Найти предприятие':'Найти предмет'} или категорию…" oninput="${factory?'factoryQuery':'itemQuery'}=this.value;adminRows()"><button onclick="${factory?'newFactory()':'edit(-1)'}">＋ ${factory?'Предприятие':'Предмет'}</button></div><div id="adminRows"></div>`
+ adminRows()
+}
+async function decide(id,decision){
+ const nick=players.find(x=>x.id===id)?.nick
+ const label={approved:'Одобрить заявку',rejected:'Отклонить заявку',revoked:'Отозвать доступ'}[decision]
+ if(!confirm(tr(label)+' — '+nick+'?'))return
+ try{await request('decision',{id,decision});players=await request('players');manage()}
+ catch(e){toast(e.message)}
+}
+
+async function toggleSite(id){try{await save('toggle',{id})}catch(e){toast(e.message)}render()}
+function newFactory(){popup('Новое предприятие','<input required name="name" maxlength="60" placeholder="Название">','Добавить',f=>save('factory',{name:f.get('name')}))}
+function edit(id){
+ const x=state.items[id]||{name:'',category:'',sites:[]}
+ popup('Предмет',`<label>Название<input required maxlength="60" name="name" value="${esc(x.name)}"></label><label>Категория<input required name="category" maxlength="30" list="cats" value="${esc(x.category)}"></label><datalist id="cats">${categories().slice(2).map(c=>'<option>'+esc(c)+'</option>').join('')}</datalist>${warFields(x)}Места производства<div class="sitePicker">${factoryRows('',x.sites)}</div>`,'Сохранить',f=>save('item',{id,name:f.get('name'),category:f.get('category'),sites:f.getAll('site').map(Number),generation:+f.get('generation'),research:f.get('research'),stock:f.has('stock'),trade:f.has('trade'),buy:f.has('buy')}))
+}
+let syncing=false
+async function refresh(){
+ if(busy||syncing||document.hidden)return
+ if(onPages&&!sessionStorage.factorySession){
+  if(account?.status!=='guest'){account={status:'guest'};gate()}
+  return
+ }
+ syncing=true
+ try{
+  const prev=state
+  const {actor,state:s,book:recipes,players:list=[]}=await request('sync',{revision:prev?.revision,count:prev?.orders.length,version:prev?.version,book:!book})
+  if(busy||prev!==state)return
+  if(account&&(account.id!==actor.id||account.manager!==actor.manager)){location.reload();return}
+  const changed=account?.status!==actor.status
+  account=actor
+  if(actor.status!=='approved'){
+   if(actor.status==='guest')delete sessionStorage.factorySession
+   if(changed)gate()
+   return
+  }
+  key=!!actor.manager
+  if(recipes)book=recipes
+  if(draft||modal.open||document.activeElement.matches('input,textarea,select'))return
+  const updated=JSON.stringify(list)!==JSON.stringify(players)
+  players=list
+  if(s){state=s;render()}
+  else if(updated&&page===2)manage()
+ }catch(e){
+  toast('Нет связи с сервером')
+  if(!account)main.innerHTML='<p>Нет связи с сервером</p>'
+ }finally{syncing=false}
+}
+delete sessionStorage.key
+refresh();setInterval(refresh,onPages?30000:10000)
+function bill(p){
+ if(!p)return '<p class="hint">Цена не сохранена</p>'
+ return `<div class="bill">Редкий металл · ${p.base} + ${p.extra} (наценка ${p.mode==='flat'?'за заказ':p.value+'%'})<strong>Итого · ${p.total} ед.</strong>${p.incomplete?'Есть позиции без рецепта, их стоимость не учтена.':''}</div>`
+}
+function pricingForm(){
+ const p=state.pricing||{mode:'percent',value:0}
+ $('#admin').innerHTML=`<form class="pricing"><h2>Наценка на заказ</h2>
+ <p>Процент берётся от суммарных затрат редкого металла на полные партии и округляется вверх. Фиксированная сумма добавляется один раз, даже если рецепт не требует редкого металла.</p>
+ <label>Способ расчёта<select name="mode" onchange="this.form.elements.value.step=this.value==='flat'?1:0.01"><option value="percent">Процент (%)</option><option value="flat" ${p.mode==='flat'?'selected':''}>Редкий металл (ед.)</option></select></label>
+ <label>Наценка<input name="value" type="number" min="0" max="1000000" required step="${p.mode==='flat'?1:0.01}" value="${p.value}"></label>
+ <p>Укажите 0, чтобы отключить наценку. Ставка действует только для новых заказов.</p>
+ <button class="primary">Сохранить ставку</button></form>`
+ bind($('#admin form'),async f=>{await save('pricing',{mode:f.get('mode'),value:Number(f.get('value'))});toast('Ставка сохранена')})
+}
+
+function ownedLabel(i){
+ if(!cart[i])return ''
+ const r=chosenRecipe(i)
+ return r?.crate?cart[i]/crateSize(r)+' ящ.':'× '+cart[i]
+}
+function arsenalRow(i){
+ const x=state.items[i]
+ return `<button type="button" class="stockRow ${available(i)?'':'off'}" id="stock${i}"
+  onmouseenter="inspectItem(${i})" onfocus="inspectItem(${i})" onclick="takeItem(${i})"
+  draggable="true" ondragstart="startDrag(event,${i})" ondragend="endDrag()" title="Добавить${chosenRecipe(i)?.crate?' · 1 ящ.':''}">
+  ${picture(i)}<span>${esc(x.name)}</span><b id="owned${i}">${ownedLabel(i)}</b><i aria-hidden="true">→</i></button>`
+}
+function inspectItem(i){
+ if(inspected!==null)$('#stock'+inspected)?.setAttribute('aria-current','false')
+ inspected=i
+ const panel=$('#inspection')
+ if(i===null){panel.innerHTML='';return}
+ $('#stock'+i)?.setAttribute('aria-current','true')
+ const x=state.items[i],r=methodsFor(i)[methodIndex(i)]
+ const rare=r?calculate(x.code,cart[i]||1,r).rare:0
+ panel.innerHTML=`<div class="art">${picture(i)}<button class="star" aria-label="Избранное" aria-pressed="${favorites.includes(i)}" onclick="favorite(${i})">${favorites.includes(i)?'★':'☆'}</button></div>
+ <small>${esc(x.category)}</small><h2>${esc(x.name)}</h2>${itemFlags(x)}
+ ${recipeButton(i)}${rare?'<strong>Редкий металл · '+amount(rare)+'</strong>':''}
+ ${locations(x)}
+ <button class="primary" onclick="takeItem(${i})">Добавить${r?.crate?' · 1 ящ.':''} →</button>`
+}
+function takeItem(i){
+ inspected===i||inspectItem(i)
+ change(i,1)
+}
+function startDrag(e,i){
+ draggedItem=i
+ e.dataTransfer.effectAllowed='copy'
+ e.dataTransfer.setData('text/plain',tr(state.items[i].name))
+ $('aside').className='dropTarget'
+}
+function endDrag(){
+ draggedItem=null
+ $('aside').className=''
+}
