@@ -434,7 +434,6 @@ dialog:has(.handover:not([hidden])){width:min(760px,95vw);max-height:92vh;overfl
 .handover .shots .deliveryMap{width:100%;overflow:hidden}
 .handover .deliveryMap img,.receiptMap img{display:block;width:100%;height:auto;aspect-ratio:auto;border:none;cursor:crosshair}
 .handover .deliveryMap:after{display:none}
-.handover .deliveryMap.pinned:before{content:'';position:absolute;left:var(--x);top:var(--y);transform:translate(-50%,-50%);border:3px solid #ef402d;outline:2px solid white;box-shadow:0 0 0 3px #111,inset 0 0 0 1px white;width:20px;height:20px;border-radius:50%;pointer-events:none}
 .receipt{grid-column:1/-1;border-top:var(--border);padding-top:16px;display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:18px}
 .receiptMap{display:block;margin-top:8px}
 .receiptMap img{cursor:zoom-in;border-radius:4px}
@@ -461,3 +460,19 @@ dialog:has(.handover:not([hidden])){width:min(760px,95vw);max-height:92vh;overfl
 .discussion article p{margin:6px 0 0}
 .discussion button{display:block;margin-top:12px}
 dialog:has(.editList){width:min(720px,95vw);max-height:92vh;overflow-y:auto}
+.flagOverlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.handover .deliveryMap img{cursor:zoom-in}
+.handover .deliveryMap button{z-index:1}
+dialog.flagEditor{width:96vw;height:94dvh;padding:0;max-width:none;max-height:none;overflow:hidden;background:#141817}
+.flagEditor[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.flagEditor::backdrop{background:#070909e8}
+.flagBar{display:flex;align-items:center;gap:12px;padding:12px 16px;flex-wrap:wrap;background:var(--panel)}
+.flagBar strong,.flagBar span{margin-right:auto}
+.flagBar span{color:#c3ccc9;font-size:14px}
+.flagBar .flagConfirm{background:var(--gold);color:#161916;font-weight:bold}
+.flagConfirm:disabled{opacity:.45}
+.mapScroll{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;display:flex}
+.mapStage{position:relative;flex:none;margin:auto;align-self:flex-start}
+.mapStage img{display:block;width:100%;height:auto;max-width:none;cursor:crosshair;user-select:none}
+@media(min-width:961px){body:has(.flagEditor[open]) .flagEditor{zoom:117.647%}}
+@media(max-width:600px){.flagBar{gap:6px;padding:8px}.flagBar strong{flex:1}.flagBar span{width:100%}}

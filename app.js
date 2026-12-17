@@ -508,6 +508,7 @@ function attachScreens(form,shots,onUpdate){
  async function add(files){
   if(preparing||busy||zone.closest?.('[hidden]'))return
   if(shots.length+files.length>8){error.textContent='Можно прикрепить до 8 скриншотов.';return}
+  const firstUpload=!shots.length
   preparing=true
   onUpdate?.(true)
   if(onUpdate)delete error.dataset.error
@@ -517,7 +518,7 @@ function attachScreens(form,shots,onUpdate){
    for(const f of files){shots.push(await prepareShot(f));preview()}
    error.textContent=''
   }catch(e){error.textContent=e.message;if(onUpdate)error.dataset.error='1'}
-  finally{preparing=false;file.disabled=false;submit.disabled=!shots.length;onUpdate?.(false)}
+  finally{preparing=false;file.disabled=false;submit.disabled=!shots.length;onUpdate?.(false,firstUpload&&shots.length>0&&form.isConnected&&modal.open)}
  }
  file.onchange=()=>{add([...file.files]);file.value=''}
  form.pasteShots=e=>{
@@ -528,24 +529,23 @@ function attachScreens(form,shots,onUpdate){
  form.ondragleave=()=>zone.classList.remove('over')
  form.ondrop=e=>{e.preventDefault();zone.classList.remove('over');add([...e.dataTransfer.files])}
 }
-function bindPin(panel,pin,waiting,onPin){
-  const map=panel.querySelector('.deliveryMap img')
-  if(map){
-   const box=map.parentElement
-   function paint(){
-    if(!pin)return
-    box.style.setProperty('--x',pin.x*100+'%')
-    box.style.setProperty('--y',pin.y*100+'%')
-    box.classList.add('pinned')
-   }
-   map.onclick=e=>{
-    if(busy||waiting)return
-    const rect=map.getBoundingClientRect()
-    pin={x:(e.clientX-rect.left)/rect.width,y:(e.clientY-rect.top)/rect.height}
-    paint();onPin(pin)
-   }
+function bindPin(panel,pin,waiting,onPin,openNow){
+ const map=panel.querySelector('.deliveryMap img')
+ if(!map)return
+ function paint(){
+  if(pin)flagOverlay(map.parentElement,pin)
+ }
+ map.onload=paint
+ if(map.complete)paint()
+ map.onclick=()=>{
+  if(busy||waiting)return
+  openMapEditor(map.src,pin,value=>{
+   pin=value
    paint()
-  }
+   onPin(pin)
+  })
+ }
+ if(openNow)map.onclick()
 }
 async function markedScreens(shots,pin){
  const blob=await (await fetch(shots[0])).blob()
@@ -675,10 +675,10 @@ function checkout(order){
   editContents(form,order,items,methods)
   form.elements.replace.onchange=e=>{panel.hidden=!e.target.checked;update()}
  }
- attachScreens(form,shots,waiting=>{
+ attachScreens(form,shots,(waiting,openNow)=>{
   processing=waiting
   if(first!==shots[0]){first=shots[0];pin=null}
-  bindPin(panel,pin,waiting,value=>{pin=value;update()})
+  bindPin(panel,pin,waiting,value=>{pin=value;update()},openNow)
   update()
  })
  update()
@@ -758,19 +758,86 @@ function deliveryReports(o){
 }
 function markMap(ctx,{x,y}){
  const {width:w,height:h}=ctx.canvas
- const r=Math.max(6,Math.min(w,h)*.022)
+ const r=Math.max(2,Math.min(w,h)*.011)
  ctx.save()
  ctx.translate(w*x,h*y)
- for(const [color,weight] of [['#101416',.44],['#fff',.31],['#eb3928',.19]]){
-  ctx.strokeStyle=color;ctx.lineWidth=r*weight
-  ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.stroke()
-  ctx.beginPath()
-  for(let n=0;n<4;n++){
-   ctx.moveTo(0,r*.58);ctx.lineTo(0,r*1.52);ctx.rotate(Math.PI/2)
-  }
-  ctx.stroke()
+ ctx.scale(x>.94?-r:r,y<.08?-r:r)
+ ctx.lineJoin='round'
+ ctx.lineCap='round'
+ ctx.shadowColor='#080a0dcc';ctx.shadowBlur=r*.45
+ ctx.strokeStyle='#161719';ctx.lineWidth=.62
+ ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(0,-5);ctx.stroke()
+ ctx.shadowBlur=0
+ ctx.strokeStyle='#fff5dd';ctx.lineWidth=.26;ctx.stroke()
+ ctx.beginPath();ctx.moveTo(0,-4.95);ctx.lineTo(3.9,-4.95)
+ ctx.lineTo(3,-3.65);ctx.lineTo(3.9,-2.36);ctx.lineTo(0,-2.36);ctx.closePath()
+ ctx.strokeStyle='#46120e';ctx.lineWidth=.44;ctx.stroke()
+ ctx.strokeStyle='#fff';ctx.lineWidth=.18;ctx.stroke()
+ ctx.fillStyle='#ed292c';ctx.fill()
+ ctx.beginPath();ctx.arc(0,0,.62,0,Math.PI*2);ctx.fill()
+ ctx.lineWidth=.26;ctx.stroke();ctx.restore()
+}
+function flagOverlay(box,pin){
+ let canvas=box.querySelector('canvas')
+ if(!canvas){
+  canvas=document.createElement('canvas')
+  canvas.className='flagOverlay'
+  box.append(canvas)
  }
- ctx.restore()
+ const rect=box.querySelector('img').getBoundingClientRect()
+ if(!rect.width||!rect.height)return
+ const ratio=Math.min(2,3000/Math.max(rect.width,rect.height))
+ canvas.width=Math.round(rect.width*ratio);canvas.height=Math.round(rect.height*ratio)
+ markMap(canvas.getContext('2d'),pin)
+}
+function flagCoords(rect,e){
+ const clamp=v=>Math.min(1,Math.max(0,v))
+ return {x:clamp((e.clientX-rect.left)/rect.width),y:clamp((e.clientY-rect.top)/rect.height)}
+}
+let mapEditor=null
+function openMapEditor(src,initial,confirmPin){
+ if(mapEditor||busy)return
+ const dlg=document.createElement('dialog')
+ mapEditor=dlg
+ dlg.className='flagEditor'
+ dlg.setAttribute('aria-labelledby','flagTitle')
+ dlg.innerHTML=`<div class="flagBar"><strong id="flagTitle">${tr('Поставьте красный флажок на скриншоте')}</strong>
+ <button type="button" class="flagZoom" aria-pressed="false">2×</button></div>
+ <div class="mapScroll"><div class="mapStage"><img draggable="false" alt="${tr('Карта')}"></div></div>
+ <div class="flagBar"><span>${tr('Нажмите на скриншот, чтобы поставить или переместить флажок.')}</span>
+ <button type="button" class="flagCancel">${tr('Отмена')}</button>
+ <button type="button" class="flagConfirm">${tr('Подтвердить точку')}</button></div>`
+ const img=dlg.querySelector('img'),stage=img.parentElement,viewport=stage.parentElement
+ const accept=dlg.querySelector('.flagConfirm'),zoom=dlg.querySelector('.flagZoom')
+ let point=initial,enlarged=false
+ function fit(){
+  if(!img.naturalWidth)return
+  const factor=Math.min(viewport.clientWidth/img.naturalWidth,viewport.clientHeight/img.naturalHeight)*(enlarged?2:1)
+  stage.style.width=Math.floor(img.naturalWidth*factor)+'px'
+  if(point)flagOverlay(stage,point)
+ }
+ img.onload=fit
+ img.onclick=e=>{
+  point=flagCoords(img.getBoundingClientRect(),e)
+  flagOverlay(stage,point);accept.disabled=false
+ }
+ zoom.onclick=()=>{
+  enlarged=!enlarged
+  zoom.setAttribute('aria-pressed',String(enlarged))
+  zoom.textContent=enlarged?'1×':'2×'
+  fit()
+  viewport.scrollLeft=stage.offsetWidth*(point?.x??.5)-viewport.clientWidth/2
+  viewport.scrollTop=stage.offsetHeight*(point?.y??.5)-viewport.clientHeight/2
+ }
+ accept.disabled=!point
+ accept.onclick=()=>{if(point){confirmPin(point);dlg.close()}}
+ dlg.querySelector('.flagCancel').onclick=()=>dlg.close()
+ const observer=new ResizeObserver(fit)
+ dlg.onclose=()=>{observer.disconnect();dlg.remove();mapEditor=null}
+ document.body.append(dlg)
+ dlg.showModal()
+ observer.observe(viewport)
+ img.src=src
 }
 function editStatus(i,deliver=false){
  const o=state.orders[i],shots=[]
@@ -810,10 +877,10 @@ function editStatus(i,deliver=false){
   submit.disabled=processing||!!(needed&&(!pin||shots.length<2))
   if(needed&&!processing&&!info.dataset.error)info.textContent=tr(!shots.length?'Добавьте карту':!pin?'Отметьте точку разгрузки на карте.':shots.length<2?'Добавьте снимок места хранения':'')
  }
- function syncMap(waiting){
+ function syncMap(waiting,openNow){
   processing=waiting
   if(first!==shots[0]){first=shots[0];pin=null}
-  bindPin(panel,pin,waiting,value=>{pin=value;update()})
+  bindPin(panel,pin,waiting,value=>{pin=value;update()},openNow)
   update()
  }
  status.onchange=update
@@ -850,6 +917,7 @@ function pasteProof(e,inputs){
  }
 }
 document.onpaste=e=>{
+ if(mapEditor)return
  if(modal.open)return modal.querySelector('form')?.pasteShots?.(e)
  const inputs=Array.from(document.querySelectorAll('.gate .proof input[type=file]'))
  pasteProof(e,inputs)
@@ -860,6 +928,7 @@ function cleanManagerKey(value){
  return /^(?:[a-f0-9]{32}|[a-f0-9]{64})$/i.test(key)?key.toLowerCase():raw
 }
 function gate(){
+ mapEditor?.close()
  page=0;book=undefined
  state=undefined
  key=false

@@ -1,4 +1,8 @@
 const translations={
+"Поставьте красный флажок на скриншоте":["Place a red flag on the screenshot","在截图上放置红旗","Coloca una bandera roja en la captura","Placez un drapeau rouge sur la capture","Rote Flagge auf dem Screenshot setzen","Coloque uma bandeira vermelha na captura"],
+"Нажмите на скриншот, чтобы поставить или переместить флажок.":["Click the screenshot to place or move the flag.","点击截图放置或移动红旗。","Pulsa la captura para poner o mover la bandera.","Cliquez sur la capture pour placer ou déplacer le drapeau.","Zum Setzen oder Verschieben auf den Screenshot klicken.","Clique na captura para colocar ou mover a bandeira."],
+"Подтвердить точку":["Confirm location","确认位置","Confirmar ubicación","Confirmer le point","Position bestätigen","Confirmar localização"],
+
 "Редактировать заказ":["Edit order","编辑订单","Editar pedido","Modifier la commande","Auftrag bearbeiten","Editar encomenda"],
 "Отменить заказ":["Cancel order","取消订单","Cancelar pedido","Annuler la commande","Auftrag stornieren","Cancelar encomenda"],
 "Подтвердить отмену":["Confirm cancellation","确认取消","Confirmar cancelación","Confirmer l’annulation","Stornierung bestätigen","Confirmar cancelamento"],
